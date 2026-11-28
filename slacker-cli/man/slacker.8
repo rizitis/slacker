@@ -202,7 +202,7 @@ ship the same file under the same package name only the build actually on the
 system reads
 .IR installed .
 .TP
-.BI info " PACKAGE"
+.BI info " \fR[\fB\-\-tree\fR|\fB\-\-rdeps\fR] \fIPACKAGE"
 Show the installed version and the available candidates per repository
 (highest priority first), with sizes and description. For a candidate that
 declares dependencies (its
@@ -216,6 +216,55 @@ read the same way installing reads them), a
 line lists them and marks each one that is not pulled in, by a
 .B nodep
 rule or because it is frozen.
+.IP
+With
+.BR \-\-tree ,
+the whole dependency tree instead: one table per repository that offers
+.IR PACKAGE ,
+because repositories do not all build a package with the same dependencies.
+Each dependency is listed once, under the package that first needs it, and is
+read as installing reads it: from the repository of the package that needs it.
+Its status is
+.I installed
+(with the installed build and its source and priority),
+.I other build
+(installed from another source),
+.I new
+(not installed, the repository offers it),
+.IR "not found" ,
+.I nodep
+or
+.I frozen
+(not pulled in). The tree is followed below every dependency the repository
+offers. Read only; it installs nothing.
+.IP
+With
+.BR \-\-rdeps ,
+the other way round: per repository, highest priority first, the packages
+whose
+.I PACKAGE REQUIRED
+line names
+.IR PACKAGE ,
+one level only, each with its build and whether that build
+.RI ( yes )
+or another one
+.RI ( "other build" )
+is installed.
+.B It reads only each repository's
+.BR PACKAGES.TXT :
+not the
+.I .dep
+files installing reads, and nothing from the network. A repository that does
+not list its dependencies in
+.I PACKAGE REQUIRED
+correctly gives a wrong answer. Where a repository's
+.I CHECKSUMS.md5
+lists a
+.I .dep
+for a package with no
+.I PACKAGE REQUIRED
+line, the number of such packages is printed, as they were not read. Exits 20
+when no package names it. Read only.
 .TP
 .B history \fR[\fINAME\fR]
 Print a chronological log of package changes \(em installed, upgraded,
@@ -1692,7 +1741,18 @@ reads it and, before installing the package, pulls in any missing dependencies
 from the
 .I same
 repository, recursively. Dependencies already satisfied by the same
-repository's build are left alone. A dependency that is installed but differs
+repository's build, or installed and not offered by that repository, are left
+alone; for
+.BR install ", " upgrade " and " reinstall
+the plan lists them first, under
+.IR "These dependencies are already installed (nothing to do)" ,
+with the installed build, its source and the package that needs it, so every
+dependency of the named packages is visible
+.RB ( upgrade-all ,
+.B install-new
+and
+.B install-template
+do not list them: it would be a long list on every run). A dependency that is installed but differs
 from what the repository offers (for example installed from another source) is
 handled by source priority. If the installed copy comes from a
 .I lower\-priority

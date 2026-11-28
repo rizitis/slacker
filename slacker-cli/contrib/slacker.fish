@@ -152,6 +152,8 @@ complete -c slacker -n '__slacker_using delete-template install-template remove-
 complete -c slacker -n '__slacker_using pin' -f -a '(printf "%s:\n" (__slacker_repo_names))'
 complete -c slacker -n '__slacker_using search' -l 'partial'
 complete -c slacker -n '__slacker_using search' -l 'exact'
+complete -c slacker -n '__slacker_using info' -l 'tree'
+complete -c slacker -n '__slacker_using info' -l 'rdeps'
 complete -c slacker -n '__slacker_using download' -s 'o'
 complete -c slacker -n '__slacker_using download' -l 'output'
 complete -c slacker -n '__slacker_using history' -l 'last'

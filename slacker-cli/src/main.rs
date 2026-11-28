@@ -219,7 +219,7 @@ fn run(cli: &Cli) -> Result<Outcome, String> {
             cmd_search(&cfg, pattern, *partial || (cfg.search_partial && !*exact))
         }
         Cmd::FileSearch { filename } => cmd_file_search(&cfg, filename),
-        Cmd::Info { name } => cmd_info(&cfg, name),
+        Cmd::Info { name, tree, rdeps } => cmd_info(&cfg, name, *tree, *rdeps),
         Cmd::ListRepos => cmd_list_repos(&cfg),
         Cmd::Status => unreachable!("status is dispatched before config load"),
         Cmd::Install { patterns } => cmd_install(cli, &cfg, patterns),
@@ -565,6 +565,47 @@ struct ProtectedDep {
     offered: repo::AvailPkg,
 }
 
+/// A dependency that is already installed and needs nothing: the same build
+/// the parent's repo offers, or one that repo does not offer at all. Shown by
+/// install, upgrade and reinstall so every dependency of the named packages is
+/// visible (issue #28); nothing is decided from it.
+struct SatisfiedDep {
+    dep: String,
+    needed_by: String,
+    installed: pkg::PkgId,
+}
+
+/// "These dependencies are already installed (nothing to do):" with each one's
+/// installed build, its source and the package that needs it.
+fn print_satisfied_deps(db: &PkgDb, tag_prios: &[config::TagPriority], satisfied: &[SatisfiedDep]) {
+    if satisfied.is_empty() {
+        return;
+    }
+    let build = |d: &SatisfiedDep| format!("{}-{}-{}", d.installed.version, d.installed.arch, d.installed.build);
+    let src = |d: &SatisfiedDep| installed_source(db, tag_prios, &d.installed);
+    let wdep = satisfied.iter().map(|d| d.dep.len()).chain(std::iter::once(10)).max().unwrap();
+    let wb = satisfied.iter().map(|d| build(d).len()).chain(std::iter::once(9)).max().unwrap();
+    let ws = satisfied.iter().map(|d| src(d).len()).chain(std::iter::once(6)).max().unwrap();
+    println!("\n{}", ui::blue("These dependencies are already installed (nothing to do):"));
+    println!(
+        "  {}  {}  {}  {}",
+        ui::blue(&format!("{:<wdep$}", "Dependency")),
+        ui::blue(&format!("{:<wb$}", "Installed")),
+        ui::blue(&format!("{:<ws$}", "Source")),
+        ui::blue("Needed by"),
+    );
+    println!("  {}", ui::dim(&"-".repeat(wdep + 2 + wb + 2 + ws + 2 + 9)));
+    for d in satisfied {
+        println!(
+            "  {}  {}  {}  {}",
+            ui::white(&format!("{:<wdep$}", d.dep)),
+            ui::green(&format!("{:<wb$}", build(d))),
+            ui::dim(&format!("{:<ws$}", src(d))),
+            ui::dim(&d.needed_by),
+        );
+    }
+}
+
 enum KeepChoice {
     Keep,
     Replace,
@@ -759,6 +800,7 @@ fn expand_with_deps(
     resolve: bool,
     assume_yes: bool,
     dry_run: bool,
+    show_satisfied: bool,
 ) -> Result<Vec<PlanItem>, String> {
     if cfg.resolve_stock && !cfg.stock_db_path().exists() {
         eprintln!(
@@ -796,6 +838,7 @@ fn expand_with_deps(
     let mut visiting: HashSet<String> = HashSet::new();
     let mut skip_all = false;
     let mut protected: Vec<ProtectedDep> = Vec::new();
+    let mut satisfied: Vec<SatisfiedDep> = Vec::new();
     // Names already scheduled as roots (e.g. every package upgrade-all will
     // upgrade). A dependency whose name is here will be satisfied by its own
     // root entry, so we must not prompt about it as a "conflict".
@@ -809,9 +852,10 @@ fn expand_with_deps(
             continue;
         }
         let protected_before = protected.len();
+        let satisfied_before = satisfied.len();
         match add_with_deps(
             cfg, db, installed, pkg, action, None, resolve, assume_yes, &root_names,
-            &mut plan, &mut planned, &mut visiting, &mut skip_all, &mut protected,
+            &mut plan, &mut planned, &mut visiting, &mut skip_all, &mut protected, &mut satisfied,
         ) {
             Ok(()) => {}
             // An abnormally deep chain means a hostile or broken repo, not a reason
@@ -819,11 +863,18 @@ fn expand_with_deps(
             Err(e) if e.starts_with(DEEP_CHAIN_ERR) => {
                 visiting.clear(); // the aborted descent left its path behind
                 protected.truncate(protected_before);
+                satisfied.truncate(satisfied_before);
                 quarantine_deep_repo(cfg, &repo_name, &e, dry_run);
                 quarantined_now.insert(repo_name);
             }
             Err(e) => return Err(e),
         }
+    }
+    // Only for the packages named on the command line (install, upgrade,
+    // reinstall): in upgrade-all or install-new it would be a long list on
+    // every run.
+    if show_satisfied {
+        print_satisfied_deps(db, &cfg.tag_priorities, &satisfied);
     }
     // Dependencies kept by the priority rule: show them and let the user replace
     // any with the version offered by the repo that pulled them in. Anything the
@@ -834,7 +885,7 @@ fn expand_with_deps(
             add_with_deps(
                 cfg, db, installed, o, InstallAction::Upgrade, None, resolve, assume_yes,
                 &root_names, &mut plan, &mut planned, &mut visiting, &mut skip_all,
-                &mut Vec::new(),
+                &mut Vec::new(), &mut Vec::new(),
             )?;
         }
     }
@@ -896,6 +947,7 @@ fn add_with_deps(
     visiting: &mut HashSet<String>,
     skip_all: &mut bool,
     protected: &mut Vec<ProtectedDep>,
+    satisfied: &mut Vec<SatisfiedDep>,
 ) -> Result<(), String> {
     let name = pkg.id.name.clone();
     if planned.contains(&name) {
@@ -962,7 +1014,11 @@ fn add_with_deps(
                 let inst = system::installed_by_name(installed, &dep);
                 match (inst, offered) {
                     // installed, and this repo offers the exact same build: satisfied.
-                    (Some(i), Some(o)) if i.tag() == o.id.tag() => {}
+                    (Some(i), Some(o)) if i.tag() == o.id.tag() => {
+                        if !satisfied.iter().any(|d| d.dep == dep) {
+                            satisfied.push(SatisfiedDep { dep: dep.clone(), needed_by: name.clone(), installed: i.clone() });
+                        }
+                    }
                     // installed but differs from what this repo offers: likely another source — ask.
                     (Some(i), Some(o)) => {
                         if db.installed_outranks(i, &o, &cfg.tag_priorities) {
@@ -991,19 +1047,23 @@ fn add_with_deps(
                                 DepChoice::Replace => add_with_deps(
                                     cfg, db, installed, o, InstallAction::Upgrade, Some(name.clone()),
                                     resolve, assume_yes, root_names, plan, planned, visiting, skip_all,
-                                    protected,
+                                    protected, satisfied,
                                 )?,
                                 DepChoice::Abort => return Err("aborted by user".into()),
                             }
                         }
                     }
                     // installed, this repo doesn't offer it: assume satisfied (e.g. a core package).
-                    (Some(_), None) => {}
+                    (Some(i), None) => {
+                        if !satisfied.iter().any(|d| d.dep == dep) {
+                            satisfied.push(SatisfiedDep { dep: dep.clone(), needed_by: name.clone(), installed: i.clone() });
+                        }
+                    }
                     // not installed, this repo offers it: pull it in as a new install.
                     (None, Some(o)) => add_with_deps(
                         cfg, db, installed, o, InstallAction::Install, Some(name.clone()),
                         resolve, assume_yes, root_names, plan, planned, visiting, skip_all,
-                        protected,
+                        protected, satisfied,
                     )?,
                     // not installed and not offered here: can't satisfy, warn and move on.
                     (None, None) => eprintln!(
@@ -3373,6 +3433,12 @@ fn reload_repo(cfg: &Config, name: &str) -> Result<config::Repo, String> {
         .ok_or_else(|| format!("internal: repo '{name}' not found after writing config"))
 }
 
+/// An installed build's source with its priority, `_lngn (79)`, as the
+/// "kept" table and the dependency tables show it.
+pub(crate) fn installed_source(db: &PkgDb, tag_prios: &[config::TagPriority], inst: &pkg::PkgId) -> String {
+    format!("{} ({})", installed_source_label(inst), priority_display(db.installed_priority(inst, tag_prios)))
+}
+
 /// The source label for an INSTALLED build: its build tag, or `official` for a
 /// tagless (-current) build. Shared by `search` and the "kept (priority)"
 /// detail lines so both name a source the same way.
@@ -3732,7 +3798,7 @@ mod selection_tests {
         use super::{requires_privilege, Cmd};
         // read-only commands are free
         assert!(!requires_privilege(&Cmd::Search { partial: false, exact: false, pattern: "x".into() }));
-        assert!(!requires_privilege(&Cmd::Info { name: "x".into() }));
+        assert!(!requires_privilege(&Cmd::Info { name: "x".into(), tree: false, rdeps: false }));
         assert!(!requires_privilege(&Cmd::CheckUpdates));
         assert!(!requires_privilege(&Cmd::ShowChangelog { repo: None }));
         assert!(!requires_privilege(&Cmd::FileSearch { filename: "x".into() }));

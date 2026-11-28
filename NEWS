@@ -1,3 +1,15 @@
+- Update: slacker-cli
+    - info --rdeps NAME: per repo, the packages whose PACKAGE REQUIRED line
+      names NAME. Reads only PACKAGES.TXT (issue #28).
+    - install, upgrade and reinstall list the dependencies that are already
+      installed and need nothing, so every dependency of the named packages is
+      visible (#28).
+    - info --tree NAME: the whole dependency tree, one table per repo that
+      offers NAME, with the status of each dependency. Read only (issue #28).
+    - The "already installed" dependency list shows the source's priority.
+- Update: wiki and man pages
+---
+
 Version Beta 0.14.3
 =====
 - Update: slacker-gui

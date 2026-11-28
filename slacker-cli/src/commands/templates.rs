@@ -66,7 +66,7 @@ pub(crate) fn cmd_install_template(cli: &Cli, cfg: &Config, name: &str) -> Resul
     }
     let resolve = cfg.resolve_deps && !cli.no_deps;
     let roots = todo.into_iter().map(|p| (p.clone(), InstallAction::Install)).collect();
-    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run)?;
+    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run, false)?;
     print_plan(&plan);
     report_pinned_in_plan(cfg, &plan);
     hint_freeze_pin();

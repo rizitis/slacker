@@ -659,7 +659,7 @@ pub(crate) fn cmd_install(cli: &Cli, cfg: &Config, patterns: &[String]) -> Resul
     }
     let resolve = cfg.resolve_deps && !cli.no_deps;
     let roots = todo.into_iter().map(|p| (p.clone(), InstallAction::Install)).collect();
-    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run)?;
+    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run, true)?;
     // `already` is shown via the same blue "kept" line as priority skips — both
     // mean "installed, leaving it alone".
     show_plan(&plan, &frozen, &already);
@@ -743,7 +743,7 @@ pub(crate) fn cmd_upgrade(cli: &Cli, cfg: &Config, patterns: &[String]) -> Resul
     }
     let resolve = cfg.resolve_deps && !cli.no_deps;
     let roots = todo.into_iter().map(|p| (p.clone(), InstallAction::Upgrade)).collect();
-    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run)?;
+    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run, true)?;
     show_plan(&plan, &frozen, &protected);
     report_pinned_in_plan(cfg, &plan);
     hint_freeze_pin();
@@ -807,7 +807,7 @@ pub(crate) fn cmd_reinstall(cli: &Cli, cfg: &Config, patterns: &[String]) -> Res
     }
     let resolve = cfg.resolve_deps && !cli.no_deps;
     let roots = todo.into_iter().map(|p| (p.clone(), InstallAction::Reinstall)).collect();
-    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run)?;
+    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run, true)?;
     show_plan(&plan, &frozen, &protected);
     report_pinned_in_plan(cfg, &plan);
     hint_freeze_pin();
@@ -1156,7 +1156,7 @@ pub(crate) fn cmd_upgrade_all(cli: &Cli, cfg: &Config) -> Result<Outcome, String
     // Resolve dependencies up front, so the complete plan — including any new
     // packages pulled in as dependencies — is shown *before* we ask to proceed.
     // In a dry-run we keep installed versions for conflicts (no prompts).
-    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run)?;
+    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run, false)?;
 
     print_plan(&plan);
     report_pinned_in_plan(cfg, &plan);
@@ -1286,7 +1286,7 @@ pub(crate) fn cmd_install_new(cli: &Cli, cfg: &Config, repos: &[String]) -> Resu
     let roots = todo.into_iter().map(|p| (p.clone(), InstallAction::Install)).collect();
     // Resolve dependencies up front so any extra packages pulled in are shown
     // before we ask to proceed (dry-run keeps installed versions, no prompts).
-    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run)?;
+    let plan = expand_with_deps(cfg, &db, &installed, roots, resolve, cli.dry_run || cli.yes, cli.dry_run, false)?;
     // No frozen list here: it was already counted above, once per run.
     show_plan(&plan, &[], &[]);
     report_pinned_in_plan(cfg, &plan);

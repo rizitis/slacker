@@ -74,6 +74,7 @@ _slacker() {
         local -a flags; flags=( $gflags )
         case $sub in
         (search) flags+=( '--partial' '--exact' ) ;;
+        (info) flags+=( '--tree' '--rdeps' ) ;;
         (download) flags+=( '-o' '--output' ) ;;
         (history) flags+=( '--last' '--since' '--installed' '--removed' '--upgraded' ) ;;
         esac

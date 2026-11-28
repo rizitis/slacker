@@ -79,6 +79,15 @@ pub(crate) enum Cmd {
     Info {
         /// The package name.
         name: String,
+        /// Every dependency of each repo's build, all levels down, with what is
+        /// installed, in one table per repo. Read only, changes nothing.
+        #[arg(long, conflicts_with = "rdeps")]
+        tree: bool,
+        /// The packages that list NAME in their `PACKAGE REQUIRED:` line, one
+        /// table per repo. Reads only each repo's PACKAGES.TXT: a repo that does
+        /// not list its dependencies there correctly gives a wrong answer.
+        #[arg(long)]
+        rdeps: bool,
     },
     /// List configured repositories and their priorities.
     ///
