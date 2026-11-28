@@ -1,4 +1,4 @@
-.TH SLACKER 8 "November 2026" "slacker 0.14.3" "Slackware Package Management"
+.TH SLACKER 8 "November 2026" "slacker 0.14.4" "Slackware Package Management"
 .SH NAME
 slacker \- a real Slackware package manager written in Rust
 .SH SYNOPSIS
@@ -1171,6 +1171,31 @@ counted, at their compressed size, on the filesystem of
 The free space is what
 .B df
 reports for unprivileged use.
+.SH KERNEL UPGRADES
+When
+.BR install ", " upgrade ", " reinstall ", " upgrade-all ", " install-new
+or
+.B install-template
+installs a kernel package, slacker ends with a reminder to check the
+bootloader and the initrd before rebooting. The kernel package runs
+.B geninitrd
+itself, which runs the DKMS hooks in
+.IR /etc/geninitrd.d/ ;
+geninitrd does not stop when one of them fails, and the package still installs.
+So slacker then looks in the DKMS tree,
+.IR /var/lib/dkms/ ,
+for modules that are installed for some kernel but not for the new one (dkms
+marks a module installed for a kernel with the link
+.IR kernel\-VERSION\-ARCH ),
+and lists them in the same reminder, with the build log when one is found, and
+asks to run
+.B dkms status
+before rebooting. It only reads that directory: it runs nothing and builds
+nothing. Without DKMS, or when every module is built, nothing more is printed.
+.B upgrade-dist
+has its own reminder and does not use this one, and
+.B revert-pkg
+prints none.
 .SH PATTERNS
 A
 .I PATTERN

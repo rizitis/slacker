@@ -2002,7 +2002,7 @@ pub(crate) fn is_kernel_pkg(name: &str) -> bool {
 /// After a plan that upgraded/installed a kernel, remind the user to refresh the
 /// bootloader and initrd before rebooting (Slackware does not do this
 /// automatically). No-op if the plan touched no kernel package.
-fn kernel_reboot_reminder(plan: &[PlanItem]) {
+fn kernel_reboot_reminder(cfg: &Config, plan: &[PlanItem]) {
     if !plan.iter().any(|it| is_kernel_pkg(&it.pkg.id.name)) {
         return;
     }
@@ -2015,6 +2015,126 @@ fn kernel_reboot_reminder(plan: &[PlanItem]) {
         .filter(|it| is_kernel_pkg(&it.pkg.id.name))
         .any(|it| is_x86_arch(&it.pkg.id.arch));
     println!("  {}", ui::dim(kernel_bootloader_hint(x86)));
+    let root = system::system_root(&cfg.adm_dir);
+    let mut versions: Vec<&str> = plan
+        .iter()
+        .filter(|it| is_kernel_pkg(&it.pkg.id.name))
+        .map(|it| it.pkg.id.version.as_str())
+        .collect();
+    versions.sort_unstable();
+    versions.dedup();
+    for kv in versions {
+        // only a kernel that is really on the system now
+        if !root.join("lib/modules").join(kv).is_dir() {
+            continue;
+        }
+        let missing = dkms_not_built(&root, kv);
+        if missing.is_empty() {
+            continue;
+        }
+        println!();
+        println!("  {}", ui::red(&format!("DKMS modules not built for {kv}:")));
+        let w0 = missing.iter().map(|m| m.0.len()).max().unwrap_or(0);
+        let w1 = missing.iter().map(|m| m.1.len()).max().unwrap_or(0);
+        for (name, ver, log) in &missing {
+            let log = log.as_ref().map(|l| format!("  log: {l}")).unwrap_or_default();
+            println!(
+                "    {}  {}{}",
+                ui::white(&format!("{name:<w0$}")),
+                ui::dim(&format!("{ver:<w1$}")),
+                ui::dim(&log)
+            );
+        }
+        println!("  {}", ui::dim("Run `dkms status` and fix them before you reboot."));
+    }
+}
+
+/// DKMS modules that are installed for some kernel but not for `kv`, read
+/// from the dkms tree under `root` only: dkms marks a module installed for a
+/// kernel with the symlink `var/lib/dkms/<module>/kernel-<kv>-<arch>`. A module
+/// installed for no kernel at all is left out. Nothing is run. Each entry is
+/// (module, its version(s), the build log if one is found).
+fn dkms_not_built(root: &std::path::Path, kv: &str) -> Vec<(String, String, Option<String>)> {
+    let tree = root.join("var/lib/dkms");
+    let Ok(rd) = std::fs::read_dir(&tree) else { return Vec::new() };
+    let mut out = Vec::new();
+    for m in rd.flatten() {
+        let mdir = m.path();
+        if !mdir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&mdir) else { continue };
+        let (mut any, mut this, mut vers) = (false, false, Vec::new());
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let link = e.file_type().is_ok_and(|t| t.is_symlink());
+            if let Some(rest) = n.strip_prefix("kernel-") {
+                if link {
+                    any = true;
+                    this |= rest.strip_prefix(kv).is_some_and(|a| a.starts_with('-'));
+                }
+            } else if e.path().is_dir() {
+                vers.push(n);
+            }
+        }
+        if !any || this {
+            continue;
+        }
+        vers.sort();
+        let log = vers.iter().rev().find_map(|v| {
+            let vd = mdir.join(v);
+            let mut c = vec![vd.join("build/make.log")];
+            if let Ok(a) = std::fs::read_dir(vd.join(kv)) {
+                c.extend(a.flatten().map(|a| a.path().join("log/make.log")));
+            }
+            c.into_iter().find(|p| p.is_file())
+        });
+        let shown = |p: std::path::PathBuf| {
+            p.strip_prefix(root).map(|r| format!("/{}", r.display())).unwrap_or_else(|_| p.display().to_string())
+        };
+        out.push((m.file_name().to_string_lossy().to_string(), vers.join(", "), log.map(shown)));
+    }
+    out.sort();
+    out
+}
+
+#[cfg(test)]
+mod dkms_tests {
+    use super::dkms_not_built;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn dkms_missing_for_new_kernel() {
+        let root = std::env::temp_dir().join(format!("slacker-dkms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let t = root.join("var/lib/dkms");
+        // nvidia: built for 7.3.6 and 7.3.7
+        for k in ["7.3.6", "7.3.7"] {
+            std::fs::create_dir_all(t.join(format!("nvidia/595.99.02/{k}/x86_64/module"))).unwrap();
+            symlink(format!("595.99.02/{k}/x86_64"), t.join(format!("nvidia/kernel-{k}-x86_64"))).unwrap();
+        }
+        // bcachefs: built for 7.3.6 only, a failed build log left behind
+        std::fs::create_dir_all(t.join("bcachefs/1.39.7/7.3.6/x86_64")).unwrap();
+        std::fs::create_dir_all(t.join("bcachefs/1.39.7/build")).unwrap();
+        std::fs::write(t.join("bcachefs/1.39.7/build/make.log"), "error").unwrap();
+        symlink("1.39.7/7.3.6/x86_64", t.join("bcachefs/kernel-7.3.6-x86_64")).unwrap();
+        // only added, never installed anywhere: not reported
+        std::fs::create_dir_all(t.join("foo/1.0")).unwrap();
+        // 7.3.70 must not count as 7.3.7
+        std::fs::create_dir_all(t.join("bar/2.0/7.3.70/x86_64")).unwrap();
+        symlink("2.0/7.3.70/x86_64", t.join("bar/kernel-7.3.70-x86_64")).unwrap();
+
+        let m = dkms_not_built(&root, "7.3.7");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            m,
+            vec![
+                ("bar".to_string(), "2.0".to_string(), None),
+                ("bcachefs".to_string(), "1.39.7".to_string(), Some("/var/lib/dkms/bcachefs/1.39.7/build/make.log".to_string())),
+            ]
+        );
+        assert!(dkms_not_built(std::path::Path::new("/nonexistent-root"), "7.3.7").is_empty());
+    }
 }
 
 /// The hint line under the kernel reminder. On x86, geninitrd rebuilds the
@@ -2416,7 +2536,7 @@ fn execute_plan(cfg: &Config, plan: &[PlanItem], allow_release_mismatch: bool) -
             InstallAction::Upgrade => system::upgrade_only(&it.dest, cfg.terse)?,
             InstallAction::Reinstall => system::reinstall(&it.dest, cfg.terse)?,
         }
-        kernel_reboot_reminder(plan);
+        kernel_reboot_reminder(cfg, plan);
         perl_rebuild_reminder(&cfg.pkg_db_dir, plan);
         return Ok(());
     }
@@ -2463,7 +2583,7 @@ fn execute_plan(cfg: &Config, plan: &[PlanItem], allow_release_mismatch: bool) -
     }
 
     report_batch_failures(plan.len(), installed, &dl_failed, &install_failed);
-    kernel_reboot_reminder(plan);
+    kernel_reboot_reminder(cfg, plan);
     perl_rebuild_reminder(&cfg.pkg_db_dir, plan);
     Ok(())
 }

@@ -1,4 +1,6 @@
 - Update: slacker-cli
+    - After installing a kernel, the reboot reminder lists DKMS modules that
+      are not built for it (read from /var/lib/dkms only).
     - info --rdeps NAME: per repo, the packages whose PACKAGE REQUIRED line
       names NAME. Reads only PACKAGES.TXT (issue #28).
     - install, upgrade and reinstall list the dependencies that are already
