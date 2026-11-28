@@ -6,7 +6,7 @@ use crate::config::{Config, NewConfigAfter};
 use crate::pkgdb::PkgDb;
 use crate::{
     at_prefix_hint, bl_installed, closest, collect, confirm, confirm_conflicts, detect_conflicts,
-    execute_plan, expand_with_deps, fetch_and_verify, guard_shell_expansion, hilite_keys,
+    execute_plan, expand_with_deps, guard_shell_expansion, hilite_keys,
     hint_freeze_pin, in_graphical_session, installed_source_label, is_foundational,
     note_optional_suggests, parallel_fetch, parse_selection, print_plan, print_table,
     priority_display, reject_mixed_selectors, report_batch_failures, report_conflicts,
@@ -852,11 +852,11 @@ pub(crate) fn cmd_remove(cli: &Cli, cfg: &Config, patterns: &[String]) -> Result
         if !missing.is_empty() {
             eprintln!(
                 "{}",
-                ui::yellow(&format!(
-                    "note: no package data for {} — series and @repo freeze rules cannot be checked \
-                     for its packages (run `slacker update`)",
-                    missing.join(", ")
-                ))
+                ui::yellow(&format!("note: no package data for {}", missing.join(", ")))
+            );
+            eprintln!(
+                "  {}",
+                ui::dim("series and @repo freeze rules cannot be checked for its packages (run `slacker update`)")
             );
         }
         Some(db)
@@ -1086,10 +1086,15 @@ pub(crate) fn cmd_download(
         items.push(DlItem { repo: r, pkg: p, dest });
     }
 
-    // Single package: keep the original verbose, serial output.
+    // Single package: the same download as many (the live progress line,
+    // issue #27); a failure stops the command, as there is nothing else.
     if items.len() == 1 {
         let it = &items[0];
-        fetch_and_verify(cfg, it.repo, it.pkg, &it.dest, false)?;
+        match parallel_fetch(cfg, &items, 1).pop().map(|o| o.result) {
+            Some(Ok(_)) => {}
+            Some(Err(e)) => return Err(e),
+            None => return Err(format!("{}: the download did not finish", it.pkg.id.name)),
+        }
         println!(
             "{} {}",
             ui::green("downloaded:"),
@@ -1556,6 +1561,25 @@ fn run_new_config(cli: &Cli) {
 /// see `after_configs`). Silent when there are none. `before` is the set of
 /// .new files that existed prior to the operation (see `pending_configs`).
 pub(crate) fn report_pending_configs(cli: &Cli, cfg: &Config, before: &PendingConfigs) {
+    report_configs(cli, cfg, before);
+    report_stale_programs(cfg);
+}
+
+/// After packages are applied: running programs that still use files an
+/// upgrade replaced, as one line pointing at `slacker check-restart`. The same
+/// scan as check-restart (about 1.5 s on a desktop), run quietly; nothing is
+/// printed when there are none. These commands run as root, so every process
+/// is seen. The count includes programs left by earlier upgrades.
+fn report_stale_programs(cfg: &Config) {
+    let n = crate::stale::scan(&cfg.pkg_db_dir, &cfg.adm_dir.join("removed_packages")).procs.len();
+    if n == 0 {
+        return;
+    }
+    println!("\n{}", ui::white(&format!("{n} running program(s) still use files an upgrade replaced.")));
+    println!("  {}", ui::dim("Run `slacker check-restart` to see them, then restart them or reboot."));
+}
+
+fn report_configs(cli: &Cli, cfg: &Config, before: &PendingConfigs) {
     use std::io::IsTerminal;
     let current = newconfig::find_new_configs(&newconfig::default_roots());
     if current.is_empty() {

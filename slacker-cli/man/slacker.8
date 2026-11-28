@@ -1,6 +1,6 @@
-.TH SLACKER 8 "November 2026" "slacker 0.14.2" "Slackware Package Management"
+.TH SLACKER 8 "November 2026" "slacker 0.14.3" "Slackware Package Management"
 .SH NAME
-slacker \- minimal package manager for Slackware (slackpkg + slackpkg+ in one)
+slacker \- a real Slackware package manager written in Rust
 .SH SYNOPSIS
 .B slacker
 .RI [ OPTIONS ]
@@ -48,6 +48,15 @@ and
 .B \-\-help
 lists them under
 .IR "Global options" .
+A command's own options, such as
+.B search \-\-exact
+or
+.BR "history \-\-last" ,
+go after the command, before or after its arguments
+.RB ( "slacker \-\-exact search sip"
+is refused: slacker reads
+.B \-\-exact
+before it knows the command).
 A command that asks nothing, changes nothing or reads no dependencies does
 nothing with
 .BR \-\-yes ", " \-\-dry\-run " or " \-\-no\-deps .
@@ -106,6 +115,26 @@ that serves none is not an error. The official repository's MANIFEST is in its
 .RI ( slackware/ )
 directory.
 .IP
+A repository whose new
+.I PACKAGES.TXT
+is dated before the one already in the cache (its first line,
+.IR "PACKAGES.TXT;  <date>" )
+is not taken by default: the mirror is behind, or you switched to an older one,
+and every signature and checksum of an old snapshot is still valid, so only the
+date tells. Without
+.B \-\-yes
+.B update
+asks whether to use the older list anyway (Enter keeps yours); with
+.B \-\-yes
+it keeps yours and says so, so a scheduled update never takes an older list.
+Either way nothing of that repository changes unless you answer y. A list with
+no such date, or a repository with nothing in the cache yet, is taken as
+before.
+.B upgrade-dist
+takes the target's lists without this check, and
+.B vet-repo
+keeps the cached list and vets that.
+.IP
 The form
 .B update gpg
 downloads and imports each repository's GPG key into a private keyring, and
@@ -152,6 +181,11 @@ asks for the exact match whatever
 .B SEARCH
 says. Only package names are searched, never descriptions or files (see
 .BR file-search ).
+An installed package is shown with its installed version, labelled with the
+repository its build comes from (the exact build if a repository still has it,
+otherwise the one with the same build tag); a newer build there, and every other
+repository that ships the name, are listed after it as
+.IR "(also: ...)" .
 .TP
 .BI file-search " FILENAME"
 Report which package ships a given file, using the repository MANIFEST that
@@ -361,9 +395,9 @@ with the package chosen as above: the package is installed again and its record
 written whole. A candidate that is not the same build is marked: files only the
 cut-off install put on disk stay. A record of a package that also has an
 .I \-upgraded\-
-record is fixed as an unfinished upgrade instead. When two records of the same
-package name are installed, nothing is done and the step is printed to run by
-hand.
+record is fixed as an unfinished upgrade instead. When two records of a kernel
+package are installed, nothing is done and the step is printed to run by hand;
+two records of any other package are fixed first (see below).
 .IP
 .B installpkg
 unpacks the package's
@@ -404,6 +438,45 @@ or
 for any other
 .BR ADM_DIR .
 .IP
+Two records of the same package name in
+.I ADM_DIR/packages/
+.RB ( status
+reports them as
+.IR Duplicates )
+come from
+.BR slackpkg 's
+.B upgrade
+and
+.BR upgrade-all ,
+which rename a leftover
+.I \-upgraded\-
+record back to its old name, or from
+.B installpkg
+on a package that is already installed. Until one is gone slacker cannot tell
+which one is installed.
+.B fix-upgrade
+lists the records and you type the number of the one to keep, or press Enter to
+skip (the default); every other record is removed with
+.IR "removepkg \-\-skip\-douninst" ,
+which removes only the files no other record lists, and does not run the
+uninstall script of the package, which stays installed. With
+.B \-\-yes
+nothing is picked and the command is printed instead. Kernel packages are left
+out: keeping an older kernel next to the new one with
+.B installpkg
+is a normal choice, and
+.B status
+shows them as information
+.RI ( Kernels ).
+Every command that installs, upgrades or removes packages, except
+.BR upgrade-dist ,
+shows the same records first and asks
+.IR "Continue anyway? [y/N]" ;
+.B \-\-yes
+continues and
+.B \-\-dry\-run
+only shows them. Please use one package manager on a system.
+.IP
 It asks before changing anything
 .RB ( \-\-dry\-run
 changes nothing and asks nothing), and refuses to start while
@@ -437,6 +510,19 @@ the commands that change the system. Exit status
 when something is found,
 .B 0
 otherwise.
+.IP
+After
+.BR install ", " upgrade ", " reinstall ", " upgrade-all ", " install-new ,
+.B install-template
+and
+.B revert-pkg
+have applied packages, the same check runs quietly: when it finds programs it
+prints one line with how many there are and points at
+.BR check-restart ;
+otherwise it prints nothing. It adds the time of the check (about a second and
+a half on a desktop) and does not run with
+.BR \-\-dry\-run .
+The count includes programs left by earlier upgrades.
 .SS Bulk operations
 .TP
 .B upgrade-all
@@ -544,6 +630,42 @@ the network.
 runs non\-interactively;
 .B \-\-dry\-run
 shows the whole plan and the URL transform but writes nothing.
+.IP
+What applies from the configuration during the upgrade:
+.BR VERIFY ,
+.BR PROXY / NO_PROXY ,
+.BR MAX_PARALLEL ,
+.BR TERSE ,
+.BR BANNER ,
+.B IGNORE_TAGS
+(the clean\-system step is the ordinary
+.BR clean-system )
+and
+.BR NEWCONFIG_KEEP ;
+the protected configuration files are never replaced. Not applied, on purpose:
+the
+.I blacklist
+(frozen rules, pins and dependency exclusions; it is emptied), repository
+priorities (third\-party repositories are disabled),
+.BR NEWCONFIG_OVERWRITE " and " NEWCONFIG_REMOVE
+(those files are shown like any other),
+.BR RESOLVE_DEPS ,
+.B RESOLVE_STOCK
+and
+.B NEWCONFIG_AFTER
+(new\-config always runs). So in the clean\-system step a package that the
+blacklist or a pin used to keep is listed like any other package that is not
+part of the release; only packages with an
+.B IGNORE_TAGS
+build tag, the
+.I make-kernel-backup
+kernel and slacker itself are never listed, and with
+.B \-\-yes
+everything listed is removed. After a successful upgrade the
+.I blacklist
+stays empty; your rules are in
+.IR blacklist.bak ,
+to put back by hand.
 .TP
 .B clean-system
 List installed packages that are no longer part of the official distribution
@@ -815,7 +937,23 @@ shown as
 .RI ( official ),
 .RI ( immutable ),
 .RI ( subtree ),
-and a quarantine marker when a repo is frozen.
+and a quarantine marker when a repo is frozen. A third table,
+.IR "Repository contents" ,
+is read from the cache of the last
+.BR update ,
+with no network: for each repo how many packages it offers, how many of the
+installed packages
+.B upgrade-all
+would take from it (the same choice
+.B upgrade-all
+makes, before dependencies; frozen packages are not counted), the total
+download and installed size of its packages, and the date on the first line of
+its
+.IR PACKAGES.TXT ,
+in UTC.
+.I ?
+stands for what slacker does not know: a repo with no metadata, a frozen or
+unreachable one, a package list with a missing size, or a list with no date.
 .TP
 .B status
 Health\-check the whole setup and report whether slacker is correctly
@@ -825,8 +963,17 @@ GPG keys, metadata freshness, whether every repository targets the same
 Slackware release as the running system, blacklist, the sources of installed
 packages, upgrades that
 .B upgradepkg
-left unfinished (see
+left unfinished and packages with more than one record (see
 .BR \%fix\-upgrade ),
+an active
+.B KEEP_N_LAST_PKG_METADATA
+in
+.IR /etc/slackpkg/slackpkg.conf ,
+which makes slackpkg delete the old records that
+.B history
+and
+.B revert-pkg
+read,
 running programs that still use replaced files (as root; see
 .BR \%check\-restart ),
 and
@@ -1213,7 +1360,7 @@ up. When a file matches more than one, KEEP wins over REMOVE, and REMOVE over
 OVERWRITE. A glob in
 .B NEWCONFIG_OVERWRITE
 never replaces
-.IR /etc/passwd ", " shadow ", " group ", " rc.inet1.conf ", " rc.local " or " rc.local_shutdown ;
+.IR /etc/passwd ", " shadow ", " group ", " gshadow ", " rc.inet1.conf ", " rc.local " or " rc.local_shutdown ;
 only their exact path does. In
 .B upgrade-dist
 only
@@ -1884,9 +2031,10 @@ slacker check-restart
 After a power loss during an upgrade, when
 .B status
 shows
-.I Leftovers
+.IR Leftovers ,
+.I Incomplete
 or
-.IR Incomplete :
+.IR Duplicates :
 .PP
 .RS
 .nf

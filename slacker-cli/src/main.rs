@@ -26,7 +26,6 @@ mod system;
 mod template;
 mod ui;
 
-use clap::Parser;
 use cli::{Cli, Cmd};
 use commands::blacklist::{cmd_frozen, cmd_nodep, cmd_pin, cmd_undep, cmd_unfrozen, cmd_unpin};
 use commands::clean::{cmd_clean_cache, cmd_clean_system};
@@ -89,7 +88,15 @@ fn restore_default_sigpipe() {}
 
 fn main() -> ExitCode {
     restore_default_sigpipe();
-    let cli = match Cli::try_parse() {
+    // Every command's own --help ends with where the options go.
+    let parsed = {
+        use clap::{CommandFactory, FromArgMatches};
+        Cli::command()
+            .mut_subcommands(|c| c.after_help(cli::OPTIONS_PLACE))
+            .try_get_matches()
+            .and_then(|m| Cli::from_arg_matches(&m))
+    };
+    let cli = match parsed {
         Ok(c) => c,
         Err(e) => return clap_error_exit(e),
     };
@@ -99,9 +106,20 @@ fn main() -> ExitCode {
         Ok(Outcome::SelfUpgrade) => ExitCode::from(50),
         Ok(Outcome::Pending) => ExitCode::from(100),
         Err(e) => {
-            eprintln!("slacker: {} {e}", ui::err_label());
+            print_error(&e);
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Print an error: its first line after `slacker: error:`, and every line
+/// after a `\n` indented and dim, as the explanation of it. Error texts keep
+/// what happened on the first line and put the rest after a `\n`.
+fn print_error(e: &str) {
+    let mut lines = e.lines();
+    eprintln!("slacker: {} {}", ui::err_label(), lines.next().unwrap_or(""));
+    for l in lines {
+        eprintln!("  {}", ui::dim(l));
     }
 }
 
@@ -192,6 +210,9 @@ fn run(cli: &Cli) -> Result<Outcome, String> {
     } else {
         None
     };
+    if changes_packages(&cli.command) {
+        duplicate_guard(cli, &cfg)?;
+    }
     match &cli.command {
         Cmd::Update { mode } => cmd_update(cli, &cfg, mode.as_deref()),
         Cmd::Search { partial, exact, pattern } => {
@@ -245,6 +266,80 @@ fn run(cli: &Cli) -> Result<Outcome, String> {
 }
 
 // ---- helpers -------------------------------------------------------------
+
+/// Commands that install, upgrade or remove packages. fix-upgrade is not one
+/// of them here: it is what fixes the duplicate records. upgrade-dist is left
+/// as it is (r-tz's decision).
+fn changes_packages(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::Install { .. }
+            | Cmd::Upgrade { .. }
+            | Cmd::Reinstall { .. }
+            | Cmd::Remove { .. }
+            | Cmd::RevertPkg { .. }
+            | Cmd::UpgradeAll
+            | Cmd::InstallNew { .. }
+            | Cmd::CleanSystem
+            | Cmd::InstallTemplate { .. }
+            | Cmd::RemoveTemplate { .. }
+    )
+}
+
+/// Names with more than one record in the package DB, kernel packages left
+/// out (keeping an older kernel next to the new one with installpkg is a
+/// normal choice; `status` shows those).
+pub(crate) fn duplicates_to_fix(cfg: &Config) -> Vec<(String, Vec<String>)> {
+    system::duplicate_records(&cfg.pkg_db_dir)
+        .into_iter()
+        .filter(|(name, _)| !is_kernel_pkg(name))
+        .collect()
+}
+
+/// Where two records of one name come from, and what to do, under the list
+/// of them: dim lines, then the advice in white. `fix_hint` adds the line
+/// that names fix-upgrade (left out inside fix-upgrade itself).
+pub(crate) fn explain_duplicates(fix_hint: bool) {
+    let mut lines = vec![
+        "slackpkg upgrade/upgrade-all renames a leftover -upgraded- record back",
+        "to its old name; installpkg on an installed package adds a second one.",
+        "Until one is removed, slacker cannot tell which one is installed.",
+    ];
+    if fix_hint {
+        lines.push("Fix: slacker fix-upgrade (it asks which record to keep).");
+    }
+    for l in lines {
+        println!("  {}", ui::dim(l));
+    }
+    println!("{}", ui::white("Please use one package manager on this system."));
+}
+
+/// Before a command that changes packages: with two records of one name,
+/// slacker cannot tell which one is installed, so it says so and asks
+/// "Continue anyway? [y/N]". --yes continues (the user takes responsibility),
+/// --dry-run only shows it.
+fn duplicate_guard(cli: &Cli, cfg: &Config) -> Result<(), String> {
+    let dups = duplicates_to_fix(cfg);
+    if dups.is_empty() {
+        return Ok(());
+    }
+    println!(
+        "{}",
+        ui::yellow(&format!("More than one record for the same package in {}:", cfg.pkg_db_dir.display()))
+    );
+    for (name, recs) in &dups {
+        println!("  {}: {}", ui::white(name), recs.join(", "));
+    }
+    explain_duplicates(true);
+    if cli.dry_run {
+        return Ok(());
+    }
+    if confirm("Continue anyway?", cli.yes) {
+        Ok(())
+    } else {
+        Err("stopped before any change; run `slacker fix-upgrade` first. Nothing was changed.".into())
+    }
+}
 
 /// Holds the open lock file. Dropping it closes the fd, which releases the
 /// flock; the kernel also releases it automatically if the process dies.
@@ -753,7 +848,7 @@ const UPGRADE_FIRST: &[&str] = &["aaa_glibc-solibs", "pkgtools", "tar", "xz", "f
 
 /// The kernel goes last: its doinst runs geninitrd, which copies mkinitrd (or
 /// dracut), kmod, udev, lvm2 and their libraries into the initrd, so they must
-/// already be upgraded. Same as slackpkg's upgrade-all. kernel_armvN is ARM.
+/// already be upgraded. slackpkg's upgrade-all also puts the kernel last. kernel_armvN is ARM.
 pub(crate) fn upgrade_last(name: &str) -> bool {
     name == "kernel-generic"
         || name
@@ -1142,12 +1237,8 @@ fn confirm_conflicts(
         return Ok(confirm(prompt, assume_yes));
     }
     if assume_yes {
-        println!(
-            "{}",
-            ui::yellow(
-                "--yes: proceeding despite the conflict(s); the conflicting installed package(s) are left in place."
-            )
-        );
+        println!("{}", ui::yellow("--yes: proceeding despite the conflict(s)"));
+        println!("  {}", ui::dim("the conflicting installed package(s) are left in place."));
         return Ok(true);
     }
     // Distinct installed packages we would remove if asked.
@@ -1840,7 +1931,7 @@ fn report_batch_failures(
 /// flavour — so that prefix is matched too. No x86 package starts with
 /// `kernel_` (kernel-headers, kernel-source and kernel-firmware all use a dash),
 /// so this adds nothing on x86.
-fn is_kernel_pkg(name: &str) -> bool {
+pub(crate) fn is_kernel_pkg(name: &str) -> bool {
     name.starts_with("kernel-generic")
         || name.starts_with("kernel-huge")
         || name == "kernel-modules"
@@ -1857,12 +1948,8 @@ fn kernel_reboot_reminder(plan: &[PlanItem]) {
     }
     println!();
     println!("{}", ui::yellow("/// !!!! --- A kernel package was upgraded.---- !!!! ///"));
-    println!(
-        "  {}",
-        ui::white(
-            "Before rebooting: make sure the bootloader is updated; if you use an initrd or custom hooks, make sure everything is in place."
-        )
-    );
+    println!("  {}", ui::white("Before rebooting: make sure the bootloader is updated;"));
+    println!("  {}", ui::white("if you use an initrd or custom hooks, make sure everything is in place."));
     let x86 = plan
         .iter()
         .filter(|it| is_kernel_pkg(&it.pkg.id.name))
@@ -1870,14 +1957,16 @@ fn kernel_reboot_reminder(plan: &[PlanItem]) {
     println!("  {}", ui::dim(kernel_bootloader_hint(x86)));
 }
 
-/// The hint line under the kernel reminder. LILO, ELILO and GRUB are x86
-/// bootloaders; they do not exist on Slackware ARM, whose kernel package
-/// (kernel_armv8) runs os-initrd-mgr from its own install script, so there only
-/// the closing sentence is shown.
+/// The hint line under the kernel reminder. On x86, geninitrd rebuilds the
+/// initrd and runs update-grub when the kernel is installed, and its
+/// post-install script lilo-reinstall.sh runs `lilo` when LILO boots
+/// /boot/vmlinuz(-generic). Slackware ARM has none of these: its kernel package (kernel_armv8)
+/// runs os-initrd-mgr from its own install script, so there only the closing
+/// sentence is shown.
 fn kernel_bootloader_hint(x86: bool) -> &'static str {
     if x86 {
-        "LILO: run `lilo`  |  ELILO/UEFI: `eliloconfig`  |  GRUB: `update-grub`  \
-         |  This message is a reminder; generally speaking, you should not need to act on it."
+        "geninitrd normally rebuilds the initrd, runs update-grub and reinstalls LILO \
+         (see /etc/default/geninitrd and /etc/geninitrd.d/).  Your own steps go in /etc/geninitrd.d/."
     } else {
         "This message is a reminder; generally speaking, you should not need to act on it."
     }
@@ -1973,13 +2062,8 @@ fn perl_rebuild_reminder(pkg_db_dir: &std::path::Path, plan: &[PlanItem]) {
         "{}",
         ui::yellow(&format!("/// !!!! --- Perl {old} was upgraded to {new}. ---- !!!! ///"))
     );
-    println!(
-        "  {}",
-        ui::white(
-            "Perl only looks for modules in directories named after its own version, so anything \
-             built against the old one is no longer on its path."
-        )
-    );
+    println!("  {}", ui::white("Perl only looks for modules in directories named after its own version,"));
+    println!("  {}", ui::white("so anything built against the old one is no longer on its path."));
     let (names, total) = packages_with_perl_version_files(pkg_db_dir, &old, PERL_REBUILD_SHOW);
     if total == 0 {
         println!(
@@ -2102,8 +2186,8 @@ fn enforce_release_match(cfg: &Config, plan: &[PlanItem], allow: bool) -> Result
         return Ok(());
     }
     Err(format!(
-        "refusing to mix releases — installing {}-release packages on a {sys_show} system can \
-         break it. Point the repo at the {sys_show} tree, or pass --yes to override.",
+        "refusing to mix releases — installing {}-release packages on a {sys_show} system can break it.\n\
+         Point the repo at the {sys_show} tree, or pass --yes to override.",
         bad.first().map(|b| b.2.as_str()).unwrap_or("another"),
     ))
 }
@@ -2175,7 +2259,7 @@ fn enforce_arch_match(cfg: &Config, plan: &[PlanItem], allow: bool) -> Result<()
         return Ok(());
     }
     Err(format!(
-        "refusing: installing {}-architecture packages on a {sys} system cannot work. \
+        "refusing: installing {}-architecture packages on a {sys} system cannot work.\n\
          Check that the repo/mirror points at the right Slackware tree for this arch.",
         bad.first().map(|b| b.2.as_str()).unwrap_or("another"),
     ))
@@ -2214,8 +2298,8 @@ fn enforce_package_list(cfg: &Config, plan: &[PlanItem]) -> Result<(), String> {
         );
     }
     Err(format!(
-        "refusing: the cached package list of {} is not the one its CHECKSUMS.md5 describes \
-         (a mirror mid-sync or a stale cached copy), so the versions above cannot be trusted. \
+        "refusing: the cached package list of {} is not the one its CHECKSUMS.md5 describes\n\
+         (a mirror mid-sync or a stale cached copy), so the versions above cannot be trusted.\n\
          Nothing was changed. Run `slacker update` and try again.",
         bad.iter().map(|b| b.0.as_str()).collect::<Vec<_>>().join(", ")
     ))
@@ -2256,11 +2340,17 @@ fn execute_plan(cfg: &Config, plan: &[PlanItem], allow_release_mismatch: bool) -
         });
     }
 
-    // Single item: original verbose, serial behaviour (abort-on-error is moot
-    // with nothing else to continue to).
+    // Single item: downloaded the same way as many (the live progress line,
+    // issue #27), then installed serially; a failed download stops here, as
+    // there is nothing else to continue to.
     if items.len() == 1 {
         let it = &items[0];
-        fetch_and_verify(cfg, it.repo, it.pkg, &it.dest, false)?;
+        println!("Downloading 1 package...");
+        match parallel_fetch(cfg, &items, 1).pop().map(|o| o.result) {
+            Some(Ok(_)) => {}
+            Some(Err(e)) => return Err(e),
+            None => return Err(format!("{}: the download did not finish", it.pkg.id.name)),
+        }
         match plan[0].action {
             InstallAction::Install => system::install(&it.dest, cfg.terse)?,
             InstallAction::Upgrade => system::upgrade_only(&it.dest, cfg.terse)?,
@@ -2528,11 +2618,11 @@ fn fetch_and_verify_metered(
             // controls too. Be honest: this is integrity, not authenticity.
             println!(
                 "  {}",
-                ui::yellow(&format!(
-                    "integrity only: {} — NOT cryptographically authenticated (no GPG signature; \
-                     enable gpg for this repo)",
-                    checks.join(" + ")
-                ))
+                ui::yellow(&format!("integrity only: {}", checks.join(" + ")))
+            );
+            println!(
+                "    {}",
+                ui::dim("NOT cryptographically authenticated (no GPG signature; enable gpg for this repo)")
             );
         }
     }
@@ -2859,13 +2949,8 @@ fn warn_unverified_repos(cfg: &Config) {
             "WARNING: verification is OFF for {who} — packages from there install completely unchecked."
         ))
     );
-    println!(
-        "{}",
-        ui::blue(
-            "Are you sure? For protection set VERIFY=all in slacker.conf (or verify=gpg,md5 on the \
-             repo line in repos), then run `slacker update gpg` to import keys."
-        )
-    );
+    println!("  {}", ui::dim("Are you sure? For protection set VERIFY=all in slacker.conf (or verify=gpg,md5"));
+    println!("  {}", ui::dim("on the repo line in repos), then run `slacker update gpg` to import keys."));
 }
 
 /// Fetch one repo's metadata and run its GPG verification. On a verification
@@ -2882,6 +2967,18 @@ struct UpdateOutcomes {
     hard_frozen: Vec<String>,
     /// PACKAGES.TXT did not match its CHECKSUMS.md5; cache left unchanged.
     inconsistent: Vec<String>,
+    /// The mirror's PACKAGES.TXT is dated before the cached one and was not
+    /// taken; cache left unchanged.
+    older: Vec<String>,
+}
+
+/// What `update_one_repo` does with a list dated before the cached one.
+#[derive(Clone, Copy)]
+enum OlderList {
+    /// Ask; with `--yes` (true) keep the cached list without asking.
+    Ask(bool),
+    /// Take it (upgrade-dist, which re-points the repos on purpose).
+    Take,
 }
 
 /// Refresh one repo's metadata. Returns true when the repo ended up with a
@@ -2891,6 +2988,7 @@ fn update_one_repo(
     cfg: &Config,
     r: &config::Repo,
     track_changelog: bool,
+    older: OlderList,
     out: &mut UpdateOutcomes,
 ) -> bool {
     println!("{}", ui::blue(&format!("Updating '{}' (priority {}):", r.name, r.priority)));
@@ -2900,7 +2998,38 @@ fn update_one_repo(
     // NOT freeze it; an untrusted one (newly added / never vetted) is vetted now.
     let trusted = repo::is_trusted(&cfg.state_dir, &r.name);
 
-    if let Err(e) = repo::update_repo(r, &cfg.cache_dir, track_changelog, r.checks_packages_txt(&cfg.verify)) {
+    let mut accept_older = |new: &str, old: &str| match older {
+        OlderList::Take => true,
+        OlderList::Ask(true) => false,
+        OlderList::Ask(false) => {
+            println!();
+            println!(
+                "{}",
+                ui::yellow(&format!(
+                    "  The mirror's PACKAGES.TXT is dated {new}, older than the one you have ({old})."
+                ))
+            );
+            println!(
+                "{}",
+                ui::yellow("  The mirror is behind, or you switched to an older one: its packages may be older than yours.")
+            );
+            confirm("  Use the older list anyway?", false)
+        }
+    };
+    if let Err(e) = repo::update_repo(
+        r,
+        &cfg.cache_dir,
+        track_changelog,
+        r.checks_packages_txt(&cfg.verify),
+        &mut accept_older,
+    ) {
+        if e.starts_with(repo::OLDER_PREFIX) {
+            // Nothing was written: the cache keeps the newer list. Not a reason
+            // to freeze the repo.
+            println!("{}", ui::yellow(&format!("  NOT UPDATED: {e}")));
+            out.older.push(r.name.clone());
+            return false;
+        }
         if e.starts_with(repo::MISMATCH_PREFIX) {
             // The mirror answered, but with files from different moments.
             // Nothing was written, so the cache is as it was and the next
@@ -3060,14 +3189,16 @@ fn update_one_repo(
         repo::ManifestRefresh::Fetched => println!("  {} ... ok", repo::MANIFEST_BZ2),
         repo::ManifestRefresh::Unchanged => println!("  {} ... unchanged", repo::MANIFEST_BZ2),
         repo::ManifestRefresh::Missing => println!("  {} ... not present", repo::MANIFEST_BZ2),
-        repo::ManifestRefresh::Mismatch => println!(
-            "  {}",
-            ui::yellow(&format!(
-                "{} does not match the md5 in CHECKSUMS.md5: not kept (file-search and the disk-space estimate go without it for '{}')",
-                repo::MANIFEST_BZ2,
-                r.name
-            ))
-        ),
+        repo::ManifestRefresh::Mismatch => {
+            println!(
+                "  {}",
+                ui::yellow(&format!("{} does not match the md5 in CHECKSUMS.md5: not kept", repo::MANIFEST_BZ2))
+            );
+            println!(
+                "    {}",
+                ui::dim(&format!("file-search and the disk-space estimate go without it for '{}'", r.name))
+            );
+        }
     }
     true
 }
@@ -3107,9 +3238,18 @@ fn vet_repo(cfg: &Config, r: &config::Repo) -> Vec<String> {
     }
 
     // 2. Fetch metadata only (downloads are size-capped; no packages fetched).
-    if let Err(e) = repo::update_repo(r, &cfg.cache_dir, r.official, r.checks_packages_txt(&cfg.verify)) {
-        issues.push(format!("could not fetch metadata: {e}"));
-        return issues; // nothing else is checkable without metadata
+    // A list older than the cached one is not taken here (no prompt in a vet),
+    // and it is no reason to freeze the repo: the checks below run on the
+    // cached list.
+    match repo::update_repo(r, &cfg.cache_dir, r.official, r.checks_packages_txt(&cfg.verify), &mut |_, _| false) {
+        Err(e) if e.starts_with(repo::OLDER_PREFIX) => {
+            println!("{}", ui::yellow(&format!("  note: {e}")));
+        }
+        Err(e) => {
+            issues.push(format!("could not fetch metadata: {e}"));
+            return issues; // nothing else is checkable without metadata
+        }
+        Ok(()) => {}
     }
 
     // 3. Scan the raw PACKAGES.TXT for path-traversal filenames. A repo that
@@ -3619,7 +3759,7 @@ mod selection_tests {
 #[cfg(test)]
 mod collect_tests {
     use super::*;
-    use crate::commands::query::search_display;
+    use crate::commands::query::{also_entries, search_display};
     use crate::commands::install::{abort_on_misses, plan_alternatives, selector_miss_hint};
     use crate::commands::upgrade_dist::dist_upgrade_sets;
 
@@ -3741,6 +3881,53 @@ mod collect_tests {
         // a tagless (-current) installed build is official Slackware.
         let inst_official = pkg::PkgId::parse("flatpak-1.18.0-x86_64-1").unwrap();
         assert_eq!(installed_source_label(&inst_official), "official");
+    }
+
+    #[test]
+    fn search_line_names_the_installed_build_and_keeps_updates_visible() {
+        // Official: tagless builds in patches (higher priority) and slackware.
+        let patches = av("foo-1.1-x86_64-1", "patches");
+        let main = av("foo-1.0-x86_64-1", "slackware");
+        let cands = [&patches, &main];
+
+        // Installed 1.0 from slackware: the exact build wins over the first
+        // tagless one, so the label is slackware, not patches; the patches
+        // update stays visible under "also".
+        let inst = pkg::PkgId::parse("foo-1.0-x86_64-1").unwrap();
+        let shown = search_display(Some(&inst), &cands).unwrap();
+        assert_eq!(shown.repo, "slackware");
+        assert_eq!(also_entries(&cands, &shown.repo, Some(&inst)), vec!["patches foo-1.1".to_string()]);
+
+        // Installed 0.9, no repo has it any more: same tag, first tagless
+        // candidate names the repo; that repo's 1.1 is listed, as is slackware.
+        let old = pkg::PkgId::parse("foo-0.9-x86_64-1").unwrap();
+        let shown = search_display(Some(&old), &cands).unwrap();
+        assert_eq!(shown.repo, "patches");
+        assert_eq!(
+            also_entries(&cands, &shown.repo, Some(&old)),
+            vec!["patches foo-1.1".to_string(), "slackware foo-1.0".to_string()]
+        );
+
+        // Third-party repo with its own tag, update pending: label conraid, its
+        // newer build listed under "also".
+        let cf_new = av("slacker-0.14.4-x86_64-1cf", "conraid");
+        let cands = [&cf_new];
+        let inst_cf = pkg::PkgId::parse("slacker-0.14.2-x86_64-1cf").unwrap();
+        let shown = search_display(Some(&inst_cf), &cands).unwrap();
+        assert_eq!(shown.repo, "conraid");
+        assert_eq!(also_entries(&cands, &shown.repo, Some(&inst_cf)), vec!["conraid slacker-0.14.4".to_string()]);
+
+        // Installed exactly what the repo has: nothing extra.
+        let inst_same = pkg::PkgId::parse("slacker-0.14.4-x86_64-1cf").unwrap();
+        assert!(also_entries(&cands, "conraid", Some(&inst_same)).is_empty());
+
+        // Not installed: the winner's own repo is the line, as before.
+        assert!(also_entries(&cands, "conraid", None).is_empty());
+
+        // Own build no repo knows (_FRG): label is the tag, every repo listed.
+        let inst_frg = pkg::PkgId::parse("slacker-0.14.3-x86_64-1_FRG").unwrap();
+        assert!(search_display(Some(&inst_frg), &cands).is_none());
+        assert_eq!(also_entries(&cands, "_FRG", Some(&inst_frg)), vec!["conraid slacker-0.14.4".to_string()]);
     }
 
     #[test]
@@ -3976,7 +4163,7 @@ mod collect_tests {
 
     #[test]
     fn kernel_hint_names_x86_bootloaders_only_on_x86() {
-        assert!(kernel_bootloader_hint(true).contains("lilo"));
+        assert!(kernel_bootloader_hint(true).to_lowercase().contains("lilo"));
         let arm = kernel_bootloader_hint(false);
         assert!(!arm.contains("lilo") && !arm.contains("grub") && !arm.contains("eliloconfig"));
         assert!(arm.contains("reminder"));

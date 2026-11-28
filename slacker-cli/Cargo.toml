@@ -1,8 +1,8 @@
 [package]
 name = "slacker"
-version = "0.14.2"
+version = "0.14.3"
 edition = "2021"
-description = "A minimal and fast Slackware package manager combining slackpkg + slackpkg+ semantics"
+description = "A real Slackware package manager written in Rust"
 authors = ["Ioannis Anagnostakis (rizitis)"]
 license = "Apache-2.0"
 readme = "README.md"
@@ -15,7 +15,7 @@ name = "slacker"
 path = "src/main.rs"
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "wrap_help"] }
 ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
 md-5 = "0.10"
 regex = "1"

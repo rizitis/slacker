@@ -100,6 +100,115 @@ fn installed_attribution(
 /// verify policy, URL, and how many installed packages came from it; then the
 /// build-tag priority lines and a grand total. Per-repo counts need the package
 /// DB (from `update`); without it the repo list still prints, counts as `?`.
+/// One repo's line in the "Repository contents" table of list-repos, all
+/// read from the cache. None for a value slacker does not know: no metadata,
+/// a frozen or unreachable repo, a package without a size, a list with no
+/// date.
+struct RepoContents {
+    name: String,
+    offers: Option<usize>,
+    upgrades: Option<usize>,
+    download_k: Option<u64>,
+    installed_k: Option<u64>,
+    date: Option<String>,
+}
+
+fn repo_contents(cfg: &Config, db: &PkgDb, missing: &[String], installed: &[pkg::PkgId]) -> Vec<RepoContents> {
+    // Exactly what upgrade-all would propose (before dependencies), counted
+    // under the repo each upgrade would come from.
+    let (ups, _held) = db.upgrades_for(installed, &cfg.tag_priorities);
+    let mut upgr: HashMap<&str, usize> = HashMap::new();
+    for u in &ups {
+        *upgr.entry(u.available.repo.as_str()).or_default() += 1;
+    }
+    cfg.repos_by_priority()
+        .into_iter()
+        .map(|r| {
+            let known = !missing.iter().any(|m| m == &r.name) && !repo::is_quarantined(&cfg.state_dir, &r.name);
+            if !known {
+                return RepoContents {
+                    name: r.name.clone(),
+                    offers: None,
+                    upgrades: None,
+                    download_k: None,
+                    installed_k: None,
+                    date: None,
+                };
+            }
+            let pkgs: Vec<&repo::AvailPkg> = db.packages_of(&r.name).collect();
+            let sum = |f: fn(&repo::AvailPkg) -> Option<u64>| -> Option<u64> {
+                pkgs.iter().map(|p| f(p)).sum::<Option<u64>>()
+            };
+            RepoContents {
+                name: r.name.clone(),
+                offers: Some(pkgs.len()),
+                upgrades: Some(upgr.get(r.name.as_str()).copied().unwrap_or(0)),
+                download_k: sum(|p| p.size_k),
+                installed_k: sum(|p| p.size_uncompressed_k),
+                date: repo::cached_list_date(r, &cfg.cache_dir),
+            }
+        })
+        .collect()
+}
+
+/// The third table of list-repos: what each repo offers, how many of the
+/// installed packages upgrade-all would take from it, the sizes and the date
+/// of its PACKAGES.TXT. Read from the cache only; `?` where unknown.
+fn print_repo_contents(cfg: &Config, db: &PkgDb, missing: &[String], installed: &[pkg::PkgId]) {
+    let rows = repo_contents(cfg, db, missing, installed);
+    if rows.is_empty() {
+        return;
+    }
+    let q = |v: Option<String>| v.unwrap_or_else(|| "?".to_string());
+    let cells: Vec<[String; 6]> = rows
+        .iter()
+        .map(|c| {
+            [
+                c.name.clone(),
+                q(c.offers.map(|n| n.to_string())),
+                q(c.upgrades.map(|n| n.to_string())),
+                q(c.download_k.map(|k| crate::space::human(k * 1024))),
+                q(c.installed_k.map(|k| crate::space::human(k * 1024))),
+                q(c.date.clone()),
+            ]
+        })
+        .collect();
+    let heads = ["Name", "Offers", "Upgr", "Download", "Installed", "PACKAGES.TXT"];
+    let mut w = heads.map(str::len);
+    for row in &cells {
+        for (i, c) in row.iter().enumerate() {
+            w[i] = w[i].max(c.chars().count());
+        }
+    }
+    let sep = ui::dim(" | ");
+    println!();
+    println!("{}", ui::blue("Repository contents (from the last `slacker update`):"));
+    println!(
+        "  {}{sep}{}{sep}{}{sep}{}{sep}{}{sep}{}",
+        ui::blue(&format!("{:<1$}", heads[0], w[0])),
+        ui::blue(&format!("{:>1$}", heads[1], w[1])),
+        ui::blue(&format!("{:>1$}", heads[2], w[2])),
+        ui::blue(&format!("{:>1$}", heads[3], w[3])),
+        ui::blue(&format!("{:>1$}", heads[4], w[4])),
+        ui::blue(heads[5]),
+    );
+    println!(
+        "  {}",
+        ui::dim(&w.iter().map(|n| "-".repeat(*n)).collect::<Vec<_>>().join("-+-"))
+    );
+    for row in &cells {
+        println!(
+            "  {}{sep}{}{sep}{}{sep}{}{sep}{}{sep}{}",
+            ui::white(&format!("{:<1$}", row[0], w[0])),
+            ui::cyan(&format!("{:>1$}", row[1], w[1])),
+            ui::cyan(&format!("{:>1$}", row[2], w[2])),
+            ui::cyan(&format!("{:>1$}", row[3], w[3])),
+            ui::cyan(&format!("{:>1$}", row[4], w[4])),
+            ui::dim(&row[5]),
+        );
+    }
+}
+
 pub(crate) fn cmd_list_repos(cfg: &Config) -> Result<Outcome, String> {
     let installed = system::installed_packages(&cfg.pkg_db_dir)?;
     let (db, missing) = PkgDb::load_available(cfg);
@@ -236,6 +345,8 @@ pub(crate) fn cmd_list_repos(cfg: &Config) -> Result<Outcome, String> {
             println!("{line}");
         }
     }
+
+    print_repo_contents(cfg, &db, &missing, &installed);
 
     println!();
     println!(
@@ -1467,6 +1578,55 @@ fn status_full(cfg: &Config) -> Result<Outcome, String> {
             srow(&info, "", &ui::dim(&format!("(+{} more)", cut_items.len() - LEFTOVER_SAMPLE)));
         }
     }
+    // Two records of one package name: slacker cannot tell which one is
+    // installed. Kernel packages are shown apart, as information only:
+    // keeping an older kernel next to the new one with installpkg is a
+    // normal choice. Shown only, nothing is changed.
+    let (kernel_dups, dups): (Vec<_>, Vec<_>) = system::duplicate_records(&cfg.pkg_db_dir)
+        .into_iter()
+        .partition(|(name, _)| crate::is_kernel_pkg(name));
+    if !dups.is_empty() {
+        srow(
+            &warn,
+            "Duplicates",
+            &ui::yellow(&format!(
+                "{} package(s) with more than one record in {}: slackpkg upgrade/upgrade-all renames a leftover -upgraded- record back to its old name, and installpkg on an installed package adds a second one; fix: `slacker fix-upgrade` as root. Please use one package manager on this system",
+                dups.len(),
+                cfg.pkg_db_dir.display()
+            )),
+        );
+        for (name, recs) in dups.iter().take(LEFTOVER_SAMPLE) {
+            srow(&info, "", &ui::dim(&format!("{name}: {}", recs.join(", "))));
+        }
+        if dups.len() > LEFTOVER_SAMPLE {
+            srow(&info, "", &ui::dim(&format!("(+{} more)", dups.len() - LEFTOVER_SAMPLE)));
+        }
+    }
+    if !kernel_dups.is_empty() {
+        srow(
+            &info,
+            "Kernels",
+            &ui::dim("more than one record of a kernel package (normal when an older kernel is kept with installpkg)"),
+        );
+        for (name, recs) in &kernel_dups {
+            srow(&info, "", &ui::dim(&format!("{name}: {}", recs.join(", "))));
+        }
+    }
+    // slackpkg's KEEP_N_LAST_PKG_METADATA deletes old `-upgraded-` records
+    // from removed_packages/ and removed_scripts/, which history and
+    // revert-pkg read. Shown only when it is set; nothing is changed.
+    let slackpkg_conf = system::system_root(&cfg.adm_dir).join("etc/slackpkg/slackpkg.conf");
+    let keep_n_last = system::slackpkg_keep_n_last(&slackpkg_conf);
+    if let Some(n) = keep_n_last {
+        srow(
+            &warn,
+            "Slackpkg",
+            &ui::yellow(&format!(
+                "KEEP_N_LAST_PKG_METADATA={n} in {}: after most of its commands slackpkg deletes all but the last {n} old records of each package from removed_packages/ and removed_scripts/, so `slacker history` and `slacker revert-pkg` lose them; comment it out to keep them",
+                slackpkg_conf.display()
+            )),
+        );
+    }
     // Running programs that still use files an upgrade replaced. Needs root
     // (every process, and what they have loaded); shown only when found.
     let stale_procs = if current_uid() == Some(0) {
@@ -1618,7 +1778,7 @@ fn status_full(cfg: &Config) -> Result<Outcome, String> {
     }
     // An upgrade upgradepkg did not finish, or an install cut off before its
     // file list, is fixed before anything else is installed or upgraded (after `update`, so the repo package is current).
-    if !leftovers.is_empty() || !cut_items.is_empty() {
+    if !leftovers.is_empty() || !cut_items.is_empty() || !dups.is_empty() {
         steps.push("slacker fix-upgrade");
     }
     // A fresh/unsynced system, or one with pending changes, installs the newly
@@ -1628,8 +1788,22 @@ fn status_full(cfg: &Config) -> Result<Outcome, String> {
         steps.push("slacker install-new");
         steps.push("slacker upgrade-all");
     }
+    // .new files are what upgrades leave behind, so they come last.
+    if pending_new > 0 {
+        steps.push("slacker new-config");
+    }
     // Advisories: real issues that are not a command to run in this sequence.
     let mut notes: Vec<String> = Vec::new();
+    // Why fix-upgrade is a step when packages have two records, and the
+    // advice that goes with it.
+    if !dups.is_empty() {
+        let names: Vec<&str> = dups.iter().take(3).map(|(n, _)| n.as_str()).collect();
+        let more = if dups.len() > 3 { format!(" (+{} more)", dups.len() - 3) } else { String::new() };
+        notes.push(format!(
+            "more than one record of {}{more}; please use one package manager on this system",
+            names.join(", ")
+        ));
+    }
     if !list_mismatch.is_empty() {
         notes.push(format!(
             "the cached package list of {} is not the one its CHECKSUMS.md5 describes (a stale local copy, or files fetched while the mirror was mid-sync) — `slacker update` fetches both again; installs and upgrades from it are refused until then. This check reads only the local cache: if `slacker update` fails with the same error, the repo's server is serving inconsistent files",
@@ -1657,6 +1831,12 @@ fn status_full(cfg: &Config) -> Result<Outcome, String> {
         notes.push(format!(
             "{unranked_pkgs} installed package(s) carry a build tag with no priority ({}) — they cannot be ranked, so they are kept and never upgraded; give each tag a priority in `repos`, or removepkg and install from a repo",
             unranked_tags.join(", ")
+        ));
+    }
+    if let Some(n) = keep_n_last {
+        notes.push(format!(
+            "comment out the line KEEP_N_LAST_PKG_METADATA={n} in {}",
+            slackpkg_conf.display()
         ));
     }
     if stale_procs > 0 {
