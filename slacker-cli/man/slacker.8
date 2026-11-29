@@ -204,7 +204,11 @@ system reads
 .TP
 .BI info " \fR[\fB\-\-tree\fR|\fB\-\-rdeps\fR] \fIPACKAGE"
 Show the installed version and the available candidates per repository
-(highest priority first), with sizes and description. For a candidate that
+(highest priority first), with sizes and description. A repository that lists
+the same build more than once (the same file in two directories) is shown
+once, its other series named as
+.IR "also listed in" .
+For a candidate that
 declares dependencies (its
 .I .dep
 file, else

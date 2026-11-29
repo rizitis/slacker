@@ -642,7 +642,24 @@ pub(crate) fn cmd_info(cfg: &Config, name: &str, tree: bool, rdeps: bool) -> Res
         return Ok(Outcome::Ok);
     }
     println!("{}", ui::blue("Available candidates (highest priority first):"));
+    // A repo that lists the same build more than once (the same file in two
+    // directories) is shown once, its other series named on the series line.
+    let mut shown: Vec<(&repo::AvailPkg, Vec<&str>)> = Vec::new();
     for p in candidates {
+        match shown.iter_mut().find(|(q, _)| q.repo == p.repo && q.id == p.id && q.frozen == p.frozen) {
+            Some((q, also)) => {
+                if p.series != q.series && !also.contains(&p.series.as_str()) {
+                    also.push(&p.series);
+                }
+            }
+            None => shown.push((p, Vec::new())),
+        }
+    }
+    for (i, (p, also)) in shown.into_iter().enumerate() {
+        // a blank line between repos, so where one ends is plain to see
+        if i > 0 {
+            println!();
+        }
         let csize = p.size_k.map(|k| format!("{k} K")).unwrap_or_else(|| "?".into());
         let usize_ = p.size_uncompressed_k.map(|k| format!("{k} K")).unwrap_or_else(|| "?".into());
         let md5 = if p.md5.is_some() { "md5 ok" } else { "no md5" };
@@ -661,8 +678,9 @@ pub(crate) fn cmd_info(cfg: &Config, name: &str, tree: bool, rdeps: bool) -> Res
         println!(
             "        {}",
             ui::dim(&format!(
-                "series: {}   compressed: {csize}   uncompressed: {usize_}   {md5}",
-                p.series
+                "series: {}{}   compressed: {csize}   uncompressed: {usize_}   {md5}",
+                p.series,
+                if also.is_empty() { String::new() } else { format!(" (also listed in: {})", also.join(", ")) }
             ))
         );
         // What this build pulls in, read exactly as the resolver reads it (its

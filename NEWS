@@ -1,14 +1,18 @@
 - Update: slacker-cli
     - After installing a kernel, the reboot reminder lists DKMS modules that
       are not built for it (read from /var/lib/dkms only).
-    - info --rdeps NAME: per repo, the packages whose PACKAGE REQUIRED line
-      names NAME. Reads only PACKAGES.TXT (issue #28).
     - install, upgrade and reinstall list the dependencies that are already
       installed and need nothing, so every dependency of the named packages is
       visible (#28).
+    - info --rdeps NAME: per repo, the packages whose PACKAGE REQUIRED line
+      names NAME. Reads only PACKAGES.TXT (issue #28).
     - info --tree NAME: the whole dependency tree, one table per repo that
       offers NAME, with the status of each dependency. Read only (issue #28).
+    - info: a blank line between repositories, so each one is easy to tell apart.
     - The "already installed" dependency list shows the source's priority.
+    - A build a repo lists twice (the same file in two directories) is now taken
+      from its first entry everywhere; before, dependencies and upgrade-all took
+      the last one. info shows it once, with the other series.
 - Update: wiki and man pages
 ---
 
