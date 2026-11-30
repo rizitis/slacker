@@ -4,7 +4,7 @@
 use crate::cli::Cli;
 use crate::config::Config;
 use crate::{apply_vet, at_prefix_hint, closest, confirm, refuse_through_symlink, reload_repo, Outcome};
-use crate::{config, repo, ui};
+use crate::{config, gpg, repo, ui};
 
 /// What a `repos` line declares, for matching during removal. Mirrors the
 /// classification in config::parse_repos: a third field that is a URL or the
@@ -188,6 +188,10 @@ pub(crate) fn cmd_pri_repo(cli: &Cli, cfg: &Config, priority: &str, name: &str) 
         ui::blue(&format!("About to change '{name}' priority: {old} → {pri}"))
     );
     refuse_through_symlink(&path)?;
+    if cli.dry_run {
+        println!("(dry-run: nothing changed)");
+        return Ok(Outcome::Ok);
+    }
     if !confirm("Write it to the repos file?", cli.yes) {
         println!("{}", ui::dim("aborted — nothing changed"));
         return Ok(Outcome::Ok);
@@ -267,6 +271,10 @@ pub(crate) fn cmd_add_repo(
     println!("{}", ui::blue("About to add this repository:"));
     println!("  {}", ui::white(&line));
     refuse_through_symlink(&path)?;
+    if cli.dry_run {
+        println!("(dry-run: nothing changed)");
+        return Ok(Outcome::Ok);
+    }
     if !confirm("Add it to the repos file?", cli.yes) {
         println!("{}", ui::dim("aborted — nothing changed"));
         return Ok(Outcome::Ok);
@@ -367,6 +375,10 @@ pub(crate) fn cmd_del_repo(cli: &Cli, cfg: &Config, name: &str) -> Result<Outcom
         );
     }
     refuse_through_symlink(&path)?;
+    if cli.dry_run {
+        println!("(dry-run: nothing changed)");
+        return Ok(Outcome::Ok);
+    }
     if !confirm("Remove it from the repos file?", cli.yes) {
         println!("{}", ui::dim("aborted — nothing changed"));
         return Ok(Outcome::Ok);
@@ -407,6 +419,10 @@ pub(crate) fn cmd_add_tag(
     println!("{}", ui::blue("About to add this build-tag priority:"));
     println!("  {}", ui::white(&line));
     refuse_through_symlink(&path)?;
+    if cli.dry_run {
+        println!("(dry-run: nothing changed)");
+        return Ok(Outcome::Ok);
+    }
     if !confirm("Add it to the repos file?", cli.yes) {
         println!("{}", ui::dim("aborted — nothing changed"));
         return Ok(Outcome::Ok);
@@ -466,6 +482,10 @@ pub(crate) fn cmd_del_tag(cli: &Cli, cfg: &Config, tag: &str) -> Result<Outcome,
         println!("  {}", ui::red(r.trim()));
     }
     refuse_through_symlink(&path)?;
+    if cli.dry_run {
+        println!("(dry-run: nothing changed)");
+        return Ok(Outcome::Ok);
+    }
     if !confirm("Remove it from the repos file?", cli.yes) {
         println!("{}", ui::dim("aborted — nothing changed"));
         return Ok(Outcome::Ok);
@@ -475,7 +495,7 @@ pub(crate) fn cmd_del_tag(cli: &Cli, cfg: &Config, tag: &str) -> Result<Outcome,
     Ok(Outcome::Ok)
 }
 
-pub(crate) fn cmd_vet_repo(cfg: &Config, name: &str) -> Result<Outcome, String> {
+pub(crate) fn cmd_vet_repo(cli: &Cli, cfg: &Config, name: &str) -> Result<Outcome, String> {
     let r = cfg
         .repo_by_name(name)
         .ok_or_else(|| {
@@ -486,6 +506,14 @@ pub(crate) fn cmd_vet_repo(cfg: &Config, name: &str) -> Result<Outcome, String> 
             )
         })?
         .clone();
+    // The vet fetches metadata into the cache, pins the key and trusts or
+    // freezes the repo: all of it changes state.
+    if cli.dry_run {
+        println!(
+            "(dry-run: nothing changed — vet-repo would fetch the metadata and key of '{name}', then trust or freeze it)"
+        );
+        return Ok(Outcome::Ok);
+    }
     // Force a fresh verdict: drop any prior "trusted" mark so the checks run.
     repo::unmark_trusted(&cfg.state_dir, name);
     apply_vet(cfg, &r);
@@ -506,13 +534,25 @@ pub(crate) fn cmd_trust_repo(cli: &Cli, cfg: &Config, name: &str) -> Result<Outc
         println!("{}", ui::dim(&format!("repo '{name}' is not quarantined — nothing to do.")));
         return Ok(Outcome::Ok);
     }
-    if let Some(reason) = repo::quarantine_reason(&cfg.state_dir, name) {
+    let reason = repo::quarantine_reason(&cfg.state_dir, name);
+    // Frozen over its GPG key: if the repo now serves another key than the
+    // pinned one, show both and pin exactly the one shown, or nothing.
+    if reason.as_deref().is_some_and(|r| r.contains("GPG key")) {
+        if let Some(done) = trust_new_key(cli, cfg, name)? {
+            return Ok(done);
+        }
+    }
+    if let Some(reason) = reason {
         println!("{}", ui::yellow(&format!("'{name}' was frozen because: {reason}")));
     }
     println!(
         "{}",
         ui::red("Trusting it overrides slacker's safety verdict — you accept full responsibility.")
     );
+    if cli.dry_run {
+        println!("(dry-run: nothing changed)");
+        return Ok(Outcome::Ok);
+    }
     if !confirm(&format!("Trust repo '{name}' and lift the freeze?"), cli.yes) {
         println!("{}", ui::dim("aborted — repo stays quarantined"));
         return Ok(Outcome::Ok);
@@ -524,6 +564,66 @@ pub(crate) fn cmd_trust_repo(cli: &Cli, cfg: &Config, name: &str) -> Result<Outc
         ui::green(&format!("Repo '{name}' is now trusted. Run `slacker update` to fetch it."))
     );
     Ok(Outcome::Ok)
+}
+
+/// trust-repo on a repo frozen over its GPG key. Fetches the key the repo
+/// serves now; when it is not the pinned one, shows both, asks, and on yes
+/// pins that very key and lifts the freeze. None when there is no other key
+/// to pin (or it cannot be fetched): trust-repo then goes on as usual.
+fn trust_new_key(cli: &Cli, cfg: &Config, name: &str) -> Result<Option<Outcome>, String> {
+    let Some(r) = cfg.repo_by_name(name) else { return Ok(None) };
+    // Under --dry-run the key goes to a scratch dir, so nothing in STATE_DIR
+    // is touched.
+    let scratch = std::env::temp_dir().join(format!("slacker-dry-run-key-{}", std::process::id()));
+    let fetched = if cli.dry_run {
+        gpg::fetch_key_into(r, &scratch)
+    } else {
+        gpg::fetch_key(r, &cfg.state_dir)
+    };
+    if cli.dry_run {
+        // Only the fingerprints are needed from here on.
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+    let k = match fetched {
+        Ok(k) => k,
+        Err(e) => {
+            println!("{}", ui::dim(&format!("(could not fetch the GPG key of '{name}' to compare it: {e})")));
+            return Ok(None);
+        }
+    };
+    if let Some(m) = gpg::key_refuses(r, &k) {
+        return Err(format!("{m}\n  Nothing changed: '{name}' stays frozen."));
+    }
+    let pinned = gpg::pinned(&cfg.state_dir, name);
+    if pinned.is_empty() || pinned == k.all {
+        return Ok(None);
+    }
+    println!("{}", ui::yellow(&format!("Repo '{name}' was frozen because its GPG key changed.")));
+    println!("  {}", ui::white(&format!("pinned:  {}", pinned.join(", "))));
+    println!("  {}", ui::white(&format!("offered: {}  (fetched now)", k.all.join(", "))));
+    if !r.key.is_empty() {
+        println!("  {}", ui::dim("the offered key is one that key= names"));
+    }
+    println!(
+        "{}",
+        ui::red("Only accept it if this is the fingerprint the repo's publisher gives.")
+    );
+    if cli.dry_run {
+        println!("(dry-run: nothing changed — trust-repo would pin the offered key and lift the freeze)");
+        return Ok(Some(Outcome::Ok));
+    }
+    if !confirm("Pin the new key and trust the repo?", cli.yes) {
+        println!("{}", ui::dim("aborted — repo stays quarantined"));
+        return Ok(Some(Outcome::Ok));
+    }
+    gpg::pin_key(r, &cfg.state_dir, &k)?;
+    repo::clear_quarantine(&cfg.state_dir, name);
+    repo::mark_trusted(&cfg.state_dir, name);
+    println!(
+        "{}",
+        ui::green(&format!("Pinned the new key for '{name}'. Run `slacker update` to fetch it."))
+    );
+    Ok(Some(Outcome::Ok))
 }
 
 pub(crate) fn cmd_distrust_repo(cli: &Cli, cfg: &Config, name: &str) -> Result<Outcome, String> {
@@ -539,6 +639,10 @@ pub(crate) fn cmd_distrust_repo(cli: &Cli, cfg: &Config, name: &str) -> Result<O
         .clone();
     if repo::is_quarantined(&cfg.state_dir, name) {
         println!("{}", ui::dim(&format!("repo '{name}' is already quarantined.")));
+        return Ok(Outcome::Ok);
+    }
+    if cli.dry_run {
+        println!("(dry-run: nothing changed)");
         return Ok(Outcome::Ok);
     }
     if !confirm(

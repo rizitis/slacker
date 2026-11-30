@@ -69,7 +69,10 @@ Directory holding the plain\-text configuration files. Default
 Assume "yes" to confirmation prompts.
 .TP
 .B \-\-dry\-run
-Show what would happen without changing the system.
+Show what would happen without changing the system. The repository commands
+.RB ( add-repo ", " del-repo ", " pri-repo ", " add-tag ", " del-tag ", "
+.BR vet-repo ", " trust-repo ", " distrust-repo )
+also change nothing under it.
 .TP
 .B \-\-no\-deps
 Do not read
@@ -1121,7 +1124,10 @@ passes.
 .TP
 .B trust-repo \fINAME\fR
 Lift the quarantine on a repo so it can be used again. This overrides slacker's
-safety verdict, at your own responsibility.
+safety verdict, at your own responsibility. When the repo was frozen because its
+GPG key changed, it fetches the key the repo serves now, shows it next to the
+pinned one and asks before pinning it (see
+.BR "Key pinning" ).
 .TP
 .B distrust-repo \fINAME\fR
 Manually quarantine (freeze) a repo so it provides no packages until you
@@ -1323,7 +1329,12 @@ sets the package verification policy.
 With
 .IR all ,
 a GPG signature is verified when present (a bad signature always fails), and at
-least one integrity checksum (md5 or sha) must be present and match; if neither
+least one integrity checksum (md5 or sha) must be present and match. For a
+repository whose key is pinned, a signed list whose signature cannot be verified
+(the key expired or was revoked, or its public key is missing) means the
+repository is not used, as with
+.IR gpg ;
+a list that is not signed at all is used with md5 and a warning. If neither
 md5 nor sha is available, installation stops. A comma list such as
 .I gpg,md5,sha
 REQUIRES those methods: if one is absent slacker stops and explains how to relax
@@ -1889,10 +1900,29 @@ The first time a repository's
 .I GPG-KEY
 is imported, slacker pins its fingerprint. On every later import the fetched key
 must match the pinned one; a changed or substituted key is refused as a possible
-attack rather than trusted silently. (For a
+attack rather than trusted silently: the repository is frozen. A list signed by
+the pinned key after it expired or was revoked is not used either; when the
+publisher extends the key, the next
+.B update
+takes the renewed
+.I GPG-KEY
+and the repository is used again. (For a
 .B subtree
 repo the key is fetched from the parent/root URL, where Slackware keeps the one
 key that signs the whole tree.)
+.PP
+When a publisher announces a new key, check its fingerprint against the
+announcement and run
+.BI "trust-repo " NAME \fR.
+It fetches the key the repository serves now, shows its fingerprints next to the
+pinned ones and asks
+.RB ( \-\-yes
+answers yes); on yes it pins exactly the key it showed and lifts the freeze,
+and the next
+.B update
+uses the repository again. On no nothing changes. With
+.B \-\-dry\-run
+it only says what it would do.
 .PP
 Trust on first use trusts whatever key the repository serves the first time.
 To check it beforehand, give the fingerprint the repository's publisher gives
@@ -1911,9 +1941,18 @@ subkeys are pinned with it as usual. A key that does not match freezes the
 repository (as a changed key does); after fixing
 .BR key= ,
 .B trust-repo
-lifts the freeze and the next
+lifts the freeze (it refuses while the served key still does not match) and the
+next
 .B update
-checks the key again. Without
+checks the key again. A repository with
+.B key=
+changes keys through it: when the served key is one that
+.B key=
+names but not the pinned one, the pin is replaced without asking and
+.B update
+shows the old and the new fingerprints. During a key change list both, as
+.BR key= OLD,NEW,
+and drop the old one later. Without
 .B key=
 nothing changes. A
 .B key=

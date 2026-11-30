@@ -139,6 +139,74 @@ pub enum ImportOutcome {
     NewlyPinned(String),
     /// The fetched key matches the already-pinned fingerprint.
     AlreadyTrusted,
+    /// The repo serves another key than the pinned one, and it is one the
+    /// repos line's `key=` names: the pin was replaced. (old, new)
+    Replaced(String, String),
+}
+
+/// A repo's GPG-KEY, downloaded into the keyring dir but not imported yet,
+/// with the fingerprints it holds.
+pub struct FetchedKey {
+    path: PathBuf,
+    /// Every fingerprint, subkeys included: what a pin records.
+    pub all: Vec<String>,
+    /// The primary keys only: what `key=` is compared with.
+    pub primaries: Vec<String>,
+}
+
+/// Download a repo's GPG-KEY and read its fingerprints, importing nothing.
+pub fn fetch_key(repo_: &Repo, state_root: &Path) -> Result<FetchedKey, String> {
+    fetch_key_into(repo_, &keyring_dir(state_root))
+}
+
+/// The same, into `dir` (the keyring dir, or a scratch dir for --dry-run).
+pub fn fetch_key_into(repo_: &Repo, dir: &Path) -> Result<FetchedKey, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    set_mode_700(dir);
+    // GPG-KEY lives alongside the packages: at the repo URL for a normal repo,
+    // but at the distribution ROOT (the download base) for a `subtree` repo.
+    let url = repo_.join_download_url(GPG_KEY_FILE);
+    // Cap the key download — a key is tiny; anything huge is hostile.
+    let key = download::get_bytes_capped(&url, 1 << 20).map_err(|e| format!("fetch {url}: {e}"))?;
+    let path = dir.join(format!("{}-GPG-KEY", repo_.name));
+    std::fs::write(&path, &key).map_err(|e| format!("write key: {e}"))?;
+    let (all, primaries) = fingerprints_in_keyfile(dir, &path)?;
+    Ok(FetchedKey { path, all, primaries })
+}
+
+/// Import a fetched key into the private keyring and make it the repo's pin,
+/// replacing any earlier one.
+pub fn pin_key(repo_: &Repo, state_root: &Path, k: &FetchedKey) -> Result<(), String> {
+    import_file(repo_, state_root, k)?;
+    write_pin(repo_, state_root, k)
+}
+
+fn import_file(repo_: &Repo, state_root: &Path, k: &FetchedKey) -> Result<(), String> {
+    let dir = keyring_dir(state_root);
+    let out = Command::new(gpg_bin())
+        .args(["--homedir", &dir.to_string_lossy(), "--batch", "--import"])
+        .arg(&k.path)
+        .output()
+        .map_err(|e| format!("failed to run {}: {e}", gpg_bin()))?;
+    if !out.status.success() {
+        return Err(format!("gpg --import failed for repo '{}'", repo_.name));
+    }
+    Ok(())
+}
+
+fn write_pin(repo_: &Repo, state_root: &Path, k: &FetchedKey) -> Result<(), String> {
+    let pin = pin_path(state_root, &repo_.name);
+    std::fs::write(&pin, format!("{}\n", k.all.join("\n"))).map_err(|e| format!("write {}: {e}", pin.display()))
+}
+
+/// The fingerprints pinned for a repo (empty when none).
+pub fn pinned(state_root: &Path, repo_name: &str) -> Vec<String> {
+    read_pin(state_root, repo_name)
+}
+
+/// Does `key=` refuse this fetched key? The message to show when it does.
+pub fn key_refuses(repo_: &Repo, k: &FetchedKey) -> Option<String> {
+    key_mismatch(&repo_.name, &repo_.key, &k.primaries)
 }
 
 /// Why importing/pinning a key failed.
@@ -200,58 +268,47 @@ fn fingerprints_in_keyfile(dir: &Path, key_path: &Path) -> Result<(Vec<String>, 
 /// later verify signatures with it. fail-closed: if a pin already exists and
 /// the fetched key's fingerprint differs, this is refused as a possible attack.
 pub fn import_key(repo_: &Repo, state_root: &Path) -> Result<ImportOutcome, ImportError> {
-    let dir = keyring_dir(state_root);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| ImportError::Other(format!("mkdir {}: {e}", dir.display())))?;
-    set_mode_700(&dir);
-
-    // GPG-KEY lives alongside the packages: at the repo URL for a normal repo,
-    // but at the distribution ROOT (the download base) for a `subtree` repo.
-    let url = repo_.join_download_url(GPG_KEY_FILE);
-    // Cap the key download — a key is tiny; anything huge is hostile.
-    let key = download::get_bytes_capped(&url, 1 << 20)
-        .map_err(|e| ImportError::Other(format!("fetch {url}: {e}")))?;
-    let key_path = dir.join(format!("{}-GPG-KEY", repo_.name));
-    std::fs::write(&key_path, &key).map_err(|e| ImportError::Other(format!("write key: {e}")))?;
-
-    let (fetched, primaries) = fingerprints_in_keyfile(&dir, &key_path).map_err(ImportError::Other)?;
+    let k = fetch_key(repo_, state_root).map_err(ImportError::Other)?;
 
     // A key= on the repos line is checked before the pin and before anything
     // is imported, on first contact and on every later update.
-    if let Some(m) = key_mismatch(&repo_.name, &repo_.key, &primaries) {
+    if let Some(m) = key_refuses(repo_, &k) {
         return Err(ImportError::KeyMismatch(m));
     }
 
     let pinned = read_pin(state_root, &repo_.name);
 
-    // If we already pinned a fingerprint, the fetched key MUST match it.
-    if !pinned.is_empty() && pinned != fetched {
+    // If we already pinned a fingerprint, the fetched key MUST match it, unless
+    // the user named the new key with key= (checked just above): then the pin
+    // follows key=, which is how a repo with key= changes keys.
+    let replaced = !pinned.is_empty() && pinned != k.all;
+    if replaced && repo_.key.is_empty() {
         return Err(ImportError::KeyChanged(format!(
             "the GPG key for repo '{}' CHANGED.\n  pinned:  {}\n  offered: {}\n\
              Refusing — this can mean the repo was compromised or is being spoofed.\n\
-             If you are certain the new key is legitimate, remove the pin file\n  {}\n\
-             and run `slacker update gpg` again to re-pin (at your own responsibility).",
+             If the publisher announced a new key, check its fingerprint, then run\n  \
+             slacker trust-repo {}\n\
+             which shows both keys and asks before pinning the new one.",
             repo_.name,
             pinned.join(", "),
-            fetched.join(", "),
-            pin_path(state_root, &repo_.name).display(),
+            k.all.join(", "),
+            repo_.name,
         )));
     }
 
     // Import the key into the keyring for real (idempotent; gpg merges).
-    let out = Command::new(gpg_bin())
-        .args(["--homedir", &dir.to_string_lossy(), "--batch", "--import"])
-        .arg(&key_path)
-        .output()
-        .map_err(|e| ImportError::Other(format!("failed to run {}: {e}", gpg_bin())))?;
-    if !out.status.success() {
-        return Err(ImportError::Other(format!("gpg --import failed for repo '{}'", repo_.name)));
-    }
-
+    import_file(repo_, state_root, &k).map_err(ImportError::Other)?;
     if pinned.is_empty() {
         // Trust on first use: record the pin.
-        let _ = std::fs::write(pin_path(state_root, &repo_.name), format!("{}\n", fetched.join("\n")));
-        Ok(ImportOutcome::NewlyPinned(fetched.join(", ")))
+        let _ = std::fs::write(pin_path(state_root, &repo_.name), format!("{}\n", k.all.join("\n")));
+    } else if replaced {
+        write_pin(repo_, state_root, &k).map_err(ImportError::Other)?;
+    }
+
+    if replaced {
+        Ok(ImportOutcome::Replaced(pinned.join(", "), k.all.join(", ")))
+    } else if pinned.is_empty() {
+        Ok(ImportOutcome::NewlyPinned(k.all.join(", ")))
     } else {
         Ok(ImportOutcome::AlreadyTrusted)
     }
@@ -311,6 +368,25 @@ fn verify_against_pin(
             "no public key for repo '{}' — run `slacker update gpg`",
             repo_.name
         )));
+    }
+    // A signature made by the pinned key that gpg no longer accepts because
+    // the key expired or was revoked: say so, it is not a passing glitch.
+    let expired = status.lines().any(|l| l.starts_with("[GNUPG:] EXPKEYSIG"));
+    let revoked = status.lines().any(|l| l.starts_with("[GNUPG:] REVKEYSIG"));
+    if expired || revoked {
+        return Ok(Verify::Unverifiable(if revoked {
+            format!(
+                "{what} of repo '{}' is signed by a key that has been REVOKED; the publisher \
+                 has to move to a new key (then `slacker trust-repo {}`)",
+                repo_.name, repo_.name
+            )
+        } else {
+            format!(
+                "{what} of repo '{}' is signed by a key that has EXPIRED; once the publisher \
+                 extends it, the next update takes the renewed GPG-KEY",
+                repo_.name
+            )
+        }));
     }
     let good = status.lines().any(|l| l.starts_with("[GNUPG:] GOODSIG"));
     if !good {

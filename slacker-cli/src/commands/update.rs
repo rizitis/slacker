@@ -82,6 +82,11 @@ pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>) -> Result<
                     println!("    {}", ui::white(&format!("fingerprint: {fpr}")));
                 }
                 Ok(gpg::ImportOutcome::AlreadyTrusted) => println!("{}", ui::dim("ok (already pinned)")),
+                Ok(gpg::ImportOutcome::Replaced(old, new)) => {
+                    println!("{}", ui::green("replaced as key= says"));
+                    println!("    {}", ui::white(&format!("old: {old}")));
+                    println!("    {}", ui::white(&format!("new: {new}")));
+                }
                 Err(e) => println!("{}", ui::red(&format!("skipped ({})", e.message()))),
             }
         }

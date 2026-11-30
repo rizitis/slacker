@@ -1,10 +1,23 @@
 - Update: slacker-cli
+    - A repo with a pinned key whose signed list cannot be verified (the key
+      expired or was revoked) is no longer used with md5 only; update says so.
+      A pinned repo that stops signing its list gets a warning.
+    - --dry-run is now honoured by add-repo, del-repo, pri-repo, add-tag,
+      del-tag, vet-repo, trust-repo and distrust-repo (they changed the
+      configuration before).
+    - When a repo's GPG key changes, trust-repo NAME shows the new key next to
+      the pinned one and asks before pinning it (before: delete the pin file by
+      hand). A repo with key= takes the new key when key= names it; list both
+      (key=OLD,NEW) during a key change.
     - New repos flag key=FINGERPRINT (also for add-repo): the full fingerprint
       of the repo's signing key, as its publisher gives it. The key the repo
       serves is checked against it before it is pinned and on every update;
       a key that does not match freezes the repo. Without key= nothing changes
       (the key is pinned on first contact, as before). An older slacker refuses
       a repos file that uses key= (unknown flag).
+    - add-repo and vet-repo show the fingerprint of a key they pin for the
+      first time, as update does (before, a repo added with add-repo never
+      showed it).
     - update, add-repo, vet-repo: a PACKAGES.TXT that cannot be fetched is
       marked "failed" on its own line; the next line no longer runs into it.
     - After installing a kernel, the reboot reminder lists DKMS modules that

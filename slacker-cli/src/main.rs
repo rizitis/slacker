@@ -259,7 +259,7 @@ fn run(cli: &Cli) -> Result<Outcome, String> {
         Cmd::PriRepo { priority, name } => cmd_pri_repo(cli, &cfg, priority, name),
         Cmd::AddTag { priority, name, tag } => cmd_add_tag(cli, &cfg, priority, name, tag),
         Cmd::DelTag { tag } => cmd_del_tag(cli, &cfg, tag),
-        Cmd::VetRepo { name } => cmd_vet_repo(&cfg, name),
+        Cmd::VetRepo { name } => cmd_vet_repo(cli, &cfg, name),
         Cmd::TrustRepo { name } => cmd_trust_repo(cli, &cfg, name),
         Cmd::DistrustRepo { name } => cmd_distrust_repo(cli, &cfg, name),
     }
@@ -3288,6 +3288,11 @@ fn update_one_repo(
                 println!("    {}", ui::yellow("verify this matches the repo's published key"));
             }
             Ok(gpg::ImportOutcome::AlreadyTrusted) => {}
+            Ok(gpg::ImportOutcome::Replaced(old, new)) => {
+                println!("  {}", ui::green("GPG: key replaced as key= says"));
+                println!("    {}", ui::white(&format!("old: {old}")));
+                println!("    {}", ui::white(&format!("new: {new}")));
+            }
             Err(gpg::ImportError::KeyChanged(m)) => {
                 // The repo serves a different key than the pinned one: hostile.
                 let _ = repo::quarantine(
@@ -3336,6 +3341,11 @@ fn update_one_repo(
                 println!("  {}", ui::dim(&format!("GPG: key unavailable ({m}) — using md5")));
             }
         }
+        // A repo with a pinned key has shown it signs its lists. A signature
+        // that is there but cannot be verified (expired or revoked key, no
+        // public key) then means the repo is not used, as with verify=gpg,
+        // instead of quietly going on with md5.
+        let pinned_key = !gpg::pinned(&cfg.state_dir, &r.name).is_empty();
         match gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir) {
             Ok(gpg::Verify::Good(signer)) => {
                 println!("  {}", ui::green(&format!("GPG: good signature ({signer})")))
@@ -3347,7 +3357,14 @@ fn update_one_repo(
                     out.failed_verify.push(r.name.clone());
                     return false;
                 }
-                println!("  {}", ui::dim("GPG: no signature provided (skipped)"));
+                if pinned_key {
+                    println!(
+                        "  {}",
+                        ui::yellow("GPG: this repo has a pinned key but its list is not signed (no CHECKSUMS.md5.asc) — md5 only")
+                    );
+                } else {
+                    println!("  {}", ui::dim("GPG: no signature provided (skipped)"));
+                }
             }
             Ok(gpg::Verify::Tampered(m)) => {
                 // Bad signature / key-substitution: hostile regardless of policy.
@@ -3364,7 +3381,7 @@ fn update_one_repo(
                 return false;
             }
             Ok(gpg::Verify::Unverifiable(m)) => {
-                if requires_gpg {
+                if requires_gpg || pinned_key {
                     println!("{}", ui::red(&format!("  GPG: {m} — this repo will NOT be used.")));
                     repo::invalidate_metadata(r, &cfg.cache_dir);
                     out.failed_verify.push(r.name.clone());
@@ -3481,8 +3498,21 @@ fn vet_repo(cfg: &Config, r: &config::Repo) -> Vec<String> {
                     .into(),
             );
         } else {
-            if let Err(e) = gpg::import_key(r, &cfg.state_dir) {
-                issues.push(format!("GPG key problem: {}", e.message()));
+            match gpg::import_key(r, &cfg.state_dir) {
+                // First contact: show what was pinned, as update does, since
+                // the next update finds it pinned and says nothing.
+                Ok(gpg::ImportOutcome::NewlyPinned(fpr)) => {
+                    println!("  {}", ui::green("GPG: pinned key (first contact)"));
+                    println!("    {}", ui::white(&format!("fingerprint: {fpr}")));
+                    println!("    {}", ui::yellow("verify this matches the repo's published key"));
+                }
+                Ok(gpg::ImportOutcome::Replaced(old, new)) => {
+                    println!("  {}", ui::green("GPG: key replaced as key= says"));
+                    println!("    {}", ui::white(&format!("old: {old}")));
+                    println!("    {}", ui::white(&format!("new: {new}")));
+                }
+                Ok(gpg::ImportOutcome::AlreadyTrusted) => {}
+                Err(e) => issues.push(format!("GPG key problem: {}", e.message())),
             }
             match gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir) {
                 Ok(gpg::Verify::Good(_)) => {}
