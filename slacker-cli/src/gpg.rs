@@ -56,6 +56,49 @@ fn parse_fpr_colons(text: &str) -> Vec<String> {
     fprs
 }
 
+/// The fingerprints of the primary keys only: the `fpr:` record that follows
+/// each `pub:` record (a subkey's `fpr:` follows its `sub:` record).
+fn parse_primary_fpr_colons(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut after_pub = false;
+    for line in text.lines() {
+        if line.starts_with("pub:") {
+            after_pub = true;
+        } else if let Some(rest) = line.strip_prefix("fpr:") {
+            if after_pub {
+                let fpr = rest.trim_matches(':').to_uppercase();
+                if fpr.len() == 40 && fpr.chars().all(|c| c.is_ascii_hexdigit()) && !out.contains(&fpr) {
+                    out.push(fpr);
+                }
+            }
+            after_pub = false;
+        } else if line.starts_with("sub:") {
+            after_pub = false;
+        }
+    }
+    out
+}
+
+/// Check the primary keys of a fetched GPG-KEY against the repo's `key=`:
+/// every primary key in the file must be one the user gave. None when it
+/// matches (or no `key=` is set), else the message to refuse with.
+fn key_mismatch(repo_name: &str, given: &[String], primaries: &[String]) -> Option<String> {
+    if given.is_empty() {
+        return None;
+    }
+    if !primaries.is_empty() && primaries.iter().all(|p| given.contains(p)) {
+        return None;
+    }
+    Some(format!(
+        "the GPG key served by repo '{repo_name}' does not match its key=.\n  \
+         key=:    {}\n  offered: {}\n\
+         Refusing — nothing was pinned or imported. Check the fingerprint the repo's\n\
+         publisher gives and fix key= in the repos file if it is wrong.",
+        given.join(", "),
+        if primaries.is_empty() { "(no primary key found)".to_string() } else { primaries.join(", ") },
+    ))
+}
+
 fn keyring_dir(state_root: &Path) -> PathBuf {
     state_root.join("gpg")
 }
@@ -103,6 +146,9 @@ pub enum ImportError {
     /// The repo now serves a DIFFERENT key than the one pinned — possible
     /// compromise/spoof. Always treated as hostile.
     KeyChanged(String),
+    /// The repo serves a key whose primary fingerprint is not one the user
+    /// gave with `key=`. Treated like KeyChanged.
+    KeyMismatch(String),
     /// Anything else (key not served, unreadable, gpg error). Not by itself
     /// proof of tampering.
     Other(String),
@@ -111,14 +157,14 @@ pub enum ImportError {
 impl ImportError {
     pub fn message(&self) -> &str {
         match self {
-            ImportError::KeyChanged(m) | ImportError::Other(m) => m,
+            ImportError::KeyChanged(m) | ImportError::KeyMismatch(m) | ImportError::Other(m) => m,
         }
     }
 }
 
 /// Read the fingerprint(s) contained in a key file WITHOUT importing it, using
 /// gpg's show-only mode. Reliable even if the key is already in the keyring.
-fn fingerprints_in_keyfile(dir: &Path, key_path: &Path) -> Result<Vec<String>, String> {
+fn fingerprints_in_keyfile(dir: &Path, key_path: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let bin = gpg_bin();
     // Preferred path (GnuPG 2.x): list the keys in the file without importing.
     let out = Command::new(bin)
@@ -128,6 +174,7 @@ fn fingerprints_in_keyfile(dir: &Path, key_path: &Path) -> Result<Vec<String>, S
         .output()
         .map_err(|e| format!("failed to run {bin}: {e}"))?;
     let mut fprs = parse_fpr_colons(&String::from_utf8_lossy(&out.stdout));
+    let mut primaries = parse_primary_fpr_colons(&String::from_utf8_lossy(&out.stdout));
 
     // Fallback for GnuPG 1.4 (no `--import-options show-only`): read the
     // fingerprint directly with `--with-fingerprint`, which 1.x and 2.x both
@@ -139,12 +186,13 @@ fn fingerprints_in_keyfile(dir: &Path, key_path: &Path) -> Result<Vec<String>, S
             .output()
             .map_err(|e| format!("failed to run {bin}: {e}"))?;
         fprs = parse_fpr_colons(&String::from_utf8_lossy(&out.stdout));
+        primaries = parse_primary_fpr_colons(&String::from_utf8_lossy(&out.stdout));
     }
 
     if fprs.is_empty() {
         return Err("no usable public key found in the repo's GPG-KEY".into());
     }
-    Ok(fprs)
+    Ok((fprs, primaries))
 }
 
 /// Download the repo's GPG-KEY, read its fingerprint, and pin it (trust on
@@ -166,7 +214,14 @@ pub fn import_key(repo_: &Repo, state_root: &Path) -> Result<ImportOutcome, Impo
     let key_path = dir.join(format!("{}-GPG-KEY", repo_.name));
     std::fs::write(&key_path, &key).map_err(|e| ImportError::Other(format!("write key: {e}")))?;
 
-    let fetched = fingerprints_in_keyfile(&dir, &key_path).map_err(ImportError::Other)?;
+    let (fetched, primaries) = fingerprints_in_keyfile(&dir, &key_path).map_err(ImportError::Other)?;
+
+    // A key= on the repos line is checked before the pin and before anything
+    // is imported, on first contact and on every later update.
+    if let Some(m) = key_mismatch(&repo_.name, &repo_.key, &primaries) {
+        return Err(ImportError::KeyMismatch(m));
+    }
+
     let pinned = read_pin(state_root, &repo_.name);
 
     // If we already pinned a fingerprint, the fetched key MUST match it.
@@ -319,3 +374,45 @@ fn set_mode_700(dir: &Path) {
 
 #[cfg(not(unix))]
 fn set_mode_700(_dir: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const B: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+    const S: &str = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+
+    fn colons(keys: &[(&str, &[&str])]) -> String {
+        let mut t = String::new();
+        for (p, subs) in keys {
+            t.push_str(&format!("pub:-:4096:1:X:1::::::scESC::::::23::0:\nfpr:::::::::{p}:\nuid:::::::::Someone:\n"));
+            for s in *subs {
+                t.push_str(&format!("sub:-:4096:1:Y:1::::::e::::::23:\nfpr:::::::::{s}:\n"));
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn primary_fingerprints_leave_subkeys_out() {
+        let t = colons(&[(A, &[S]), (B, &[])]);
+        assert_eq!(parse_primary_fpr_colons(&t), vec![A.to_string(), B.to_string()]);
+        assert_eq!(parse_fpr_colons(&t), vec![A.to_string(), S.to_string(), B.to_string()]);
+    }
+
+    #[test]
+    fn key_flag_must_name_every_primary_key_served() {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // No key= set: nothing is checked (trust on first use, as before).
+        assert!(key_mismatch("r", &[], &v(&[A])).is_none());
+        // The served primary key is the one given (subkeys are not compared).
+        assert!(key_mismatch("r", &v(&[A]), &v(&[A])).is_none());
+        // Another key, or an extra key slipped in next to the right one, is refused.
+        assert!(key_mismatch("r", &v(&[A]), &v(&[B])).is_some());
+        assert!(key_mismatch("r", &v(&[A]), &v(&[A, B])).is_some());
+        assert!(key_mismatch("r", &v(&[A, B]), &v(&[A, B])).is_none());
+        // A file with no primary key never matches.
+        assert!(key_mismatch("r", &v(&[A]), &[]).is_some());
+    }
+}

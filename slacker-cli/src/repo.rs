@@ -106,7 +106,10 @@ pub fn update_repo(
         print!("  {fname} ... ");
         std::io::stdout().flush().ok();
         let url = repo.join_url(fname);
-        let bytes = download::get_bytes(&url).map_err(|e| format!("fetch {url}: {e}"))?;
+        let bytes = download::get_bytes(&url).map_err(|e| {
+            println!("failed");
+            format!("fetch {url}: {e}")
+        })?;
         println!("ok");
         bytes
     };
@@ -960,6 +963,7 @@ bar: bar (another thing)
             credentials: None,
             insecure: false,
             dep: false,
+            key: Vec::new(),
         }
     }
 

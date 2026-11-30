@@ -3302,6 +3302,27 @@ fn update_one_repo(
                 out.hard_frozen.push(r.name.clone());
                 return false;
             }
+            Err(gpg::ImportError::KeyMismatch(m)) => {
+                // The repo serves a key other than the one key= names.
+                let _ = repo::quarantine(
+                    r,
+                    &cfg.cache_dir,
+                    &cfg.state_dir,
+                    repo::QuarantineKind::Hard,
+                    &format!("GPG key does not match key=: {m}"),
+                );
+                println!("{}", ui::red(&format!("  GPG: {m}")));
+                println!("{}", ui::red(&format!("  '{}' has been FROZEN.", r.name)));
+                println!(
+                    "  {}",
+                    ui::dim(&format!(
+                        "after fixing key=, lift it with `slacker trust-repo {}`; the next update checks the key against key= again.",
+                        r.name
+                    ))
+                );
+                out.hard_frozen.push(r.name.clone());
+                return false;
+            }
             Err(gpg::ImportError::Other(m)) => {
                 if requires_gpg {
                     println!("{}", ui::red(&format!("  GPG: {m}")));

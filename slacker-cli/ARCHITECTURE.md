@@ -1,6 +1,6 @@
 # slacker: code structure, rules and refactor history
 
-Last updated: 28 Nov 2026. Covers `slacker-cli` 0.14.4 (in preparation), the refactored code (steps 1–14) and the changes made on it since (see 8.5). Maintainer: Ioannis Anagnostakis (r-tz, `rizitis`).
+Last updated: 30 Nov 2026. Covers `slacker-cli` 0.14.4 (in preparation), the refactored code (steps 1–14) and the changes made on it since (see 8.5). Maintainer: Ioannis Anagnostakis (r-tz, `rizitis`).
 
 This document is for anyone, human or AI, opening the code for the first time. It says **what lives where, why it lives there, and what must not change**. If anything here disagrees with the code, the code wins and this document gets fixed.
 
@@ -132,7 +132,7 @@ Mostly pure logic and system integration. They know nothing about commands.
 | `pkg.rs` | package identity (`name-version-arch-build`), build tags |
 | `system.rs` | the live system: installed packages (skipping `-upgraded-` records, `is_removed_record`), the leftover records themselves (`leftover_upgrade_records`), records with no file list (`incomplete_records`, `record_lacks_file_list`), package names with more than one record (`duplicate_records`), an active `KEEP_N_LAST_PKG_METADATA` in slackpkg.conf (`slackpkg_keep_n_last`), installpkg's own leftover directories and the install scripts that did not run (`installpkg_tmp_dirs`, `scripts_not_run`, the root from ADM_DIR in `system_root`), running pkgtools (`pkgtools_running`, from `/proc`), os-release, pkgtools calls (argv only, never `sh -c`; `--terse` first when `TERSE=on`) |
 | `download.rs` | downloads (http/https/file), size limits, md5/sha256, HTTP auth; `Meter`, the byte count of a running download that `parallel_fetch` shows; the proxy (`set_proxy`, `proxy_var`, `proxy_for`, `no_proxy_matches`, `describe_proxy` for `status`) |
-| `gpg.rs` | private keyring, TOFU pinning of every fingerprint, signature checks |
+| `gpg.rs` | private keyring, TOFU pinning of every fingerprint, the `key=` check, signature checks |
 | `credentials.rs` | HTTP Basic (zypper-style): `credentials.d/`, `credentials.cat`, root:0600 only, https only. The prefix match is in `download.rs` (`prefix_covers`: whole path segments only) |
 | `changelog.rs` | ChangeLog.txt, check-updates |
 | `history.rs` | the package change log (pure) |
@@ -188,6 +188,7 @@ Mostly pure logic and system integration. They know nothing about commands.
 - **pkgtools exactly as Patrick ships them.** We do not modify them or parse their output. The options slacker passes are their own documented ones: what each command needs (`--reinstall`, `--install-new`), `--terse` when the user sets `TERSE=on`, and, in fix-upgrade only, `upgradepkg --install-new --reinstall` and `removepkg --skip-douninst` for a leftover record. The safety net is feeding them only verified packages and checking the result in the package database: the core packages in upgrade-dist, and in fix-upgrade the new record before `removepkg` and the leftover record after it (`removepkg` exits 0 even when it removed nothing), and, after a reinstall of a record with no file list, that the record now has one.
 - **Dependency depth cap `MAX_DEP_DEPTH = 512`.** A repo that exceeds it is quarantined and the run (e.g. upgrade-all) carries on with the rest. Under `--dry-run` it only warns. Dependency cycles are cut via `visiting`. Confirmed in real use.
 - **GPG TOFU:** every update re-fetches GPG-KEY and pins every fingerprint (subkeys included). A changed key -> hard quarantine. Deliberately strict.
+- **`key=` on a repos line (30 Nov 2026, for 0.14.4):** TOFU trusts whatever key the repo serves the first time. `key=FPR[,FPR...]` (full 40-hex primary fingerprints, as the publisher gives them; `Repo::key`) closes that gap the way `signed-by` (apt) and `pacman-key --lsign-key` do: in `gpg::import_key`, before the pin and before anything is imported, every primary key in the served GPG-KEY must be one of them (`parse_primary_fpr_colons`, `key_mismatch`; subkeys are not compared and are pinned as before). Checked on first contact and on every update, so a `key=` fixed by hand is never shadowed by an older pin. A mismatch is `ImportError::KeyMismatch`: hard quarantine in update (same as KeyChanged), an issue in a vet, a skipped line in `update gpg`; nothing is pinned or imported. Recovery: fix `key=`, `trust-repo NAME`, and the next update checks again (`vet-repo` refuses a plain-http repo for its own reason). Without `key=` the code takes the same path as before: same output, exit codes and state (checked old against new in a sandbox). No effect with `verify=md5`/`none`. An older slacker rejects a repos file with `key=` (unknown flag). Not offered in the GUI. Chosen over asking on first contact (as dnf/zypper do), which would have changed the behaviour for everyone.
 - **Trust anchors in STATE_DIR**, never in the cache.
 - **Path traversal:** `is_safe_filename` / `is_safe_location`. A repo advertising a suspicious package name -> hard quarantine.
 - **Size limits:** metadata 512 MiB, package 8 GiB.
@@ -365,6 +366,6 @@ The first change after the refactor was the plan label (see 7). The second was i
 
 ## 9. Tests
 
-- `cargo test`: **285 passed, 1 ignored** (286 in total).
-- Per file: `main.rs` 53, `config.rs` 39, `pkgdb.rs` 37, `repo.rs` 17, `revert.rs` 11, `commands/blacklist.rs` 11, `pkg.rs` 10, `dist.rs` 10, `commands/status.rs` 10, `stockdb.rs` 9, `download.rs` 9 (one ignored: a live TLS handshake), `mirrors.rs` 7, `history.rs` 6, `credentials.rs` 5, `stale.rs` 3, `commands/install.rs` 7, `system.rs` 11, `commands/upgrade_dist.rs` 5, `commands/new_config.rs` 4, `commands/fix_upgrade.rs` 3, `commands/check_restart.rs` 2, `template.rs` 3, `manifest.rs` 4, `space.rs` 3, `ui.rs` 2, `commands/clean.rs` 2, and one each in `newconfig.rs`, `commands/query.rs`, `commands/repos.rs`.
+- `cargo test`: **288 passed, 1 ignored** (289 in total).
+- Per file: `main.rs` 53, `config.rs` 40, `pkgdb.rs` 37, `repo.rs` 17, `revert.rs` 11, `commands/blacklist.rs` 11, `pkg.rs` 10, `dist.rs` 10, `commands/status.rs` 10, `stockdb.rs` 9, `download.rs` 9 (one ignored: a live TLS handshake), `mirrors.rs` 7, `history.rs` 6, `credentials.rs` 5, `stale.rs` 3, `commands/install.rs` 7, `system.rs` 11, `commands/upgrade_dist.rs` 5, `commands/new_config.rs` 4, `commands/fix_upgrade.rs` 3, `commands/check_restart.rs` 2, `template.rs` 3, `manifest.rs` 4, `space.rs` 3, `ui.rs` 2, `commands/clean.rs` 2, `gpg.rs` 2, and one each in `newconfig.rs`, `commands/query.rs`, `commands/repos.rs`.
 - Test modules in `main.rs`: `parallel_download_tests`, `arch_tests`, `selection_tests`, `collect_tests` (with the `av()` and `fixture()` fixtures), `freshness_tests`, `foundational_tests`, `symlink_guard_tests`, `dkms_tests`.

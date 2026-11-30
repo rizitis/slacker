@@ -49,10 +49,11 @@ fn repos_text_with(current: &str, line: &str) -> String {
 /// Usage reminders shown on any add-* mistake (the "suggestion" half of the
 /// validation). Each field is a separate word — unlike `frozen`, no quoting is
 /// needed (quote only a URL that itself contains shell-special characters).
-const ADD_REPO_USAGE: &str = "usage: slacker add-repo PRIORITY NAME URL [official] [immutable] [subtree] [verify=gpg,md5] [credentials=NAME] [insecure]\n  \
+const ADD_REPO_USAGE: &str = "usage: slacker add-repo PRIORITY NAME URL [official] [immutable] [subtree] [verify=gpg,md5] [credentials=NAME] [insecure] [key=FINGERPRINT]\n  \
      e.g.  slacker add-repo 60 alienbob https://slackware.nl/people/alien/sbrepos/current/x86_64\n  \
      e.g.  slacker add-repo 70 extras https://slackware.uk/slackware/slackware64-current/extra subtree\n  \
      e.g.  slacker add-repo 80 myforge https://forge.slackware.nl/rizitis/repo credentials=forge\n  \
+     e.g.  slacker add-repo 40 myrepo https://example.org/slackware key=0123456789ABCDEF0123456789ABCDEF01234567\n  \
      (pass each field as a separate word — no quotes)";
 const ADD_TAG_USAGE: &str = "usage: slacker add-tag PRIORITY NAME TAG\n  \
      e.g.  slacker add-tag 100 SBo _SBo\n  \

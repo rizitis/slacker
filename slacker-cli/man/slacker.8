@@ -1063,7 +1063,11 @@ Append a binary repository to the
 file. The URL must be
 .IR http:// " or " https://
 and not already in use. Optional flags (separate words, any order):
-.BR official ", " immutable ", " subtree ", " insecure ", " verify= "gpg,md5,... , and " credentials= NAME.
+.BR official ", " immutable ", " subtree ", " insecure ", " verify= "gpg,md5,... , " credentials= NAME ", and " key= FINGERPRINT.
+.B key=
+gives the fingerprint of the repository's key, as its publisher gives it, so the
+key is checked before it is pinned (see
+.BR "Key pinning" ).
 The
 .BI credentials= NAME
 flag authenticates to a repository that requires a login: it references a
@@ -1509,7 +1513,7 @@ errors out if two are active. Supports
 .TP
 .I /etc/slacker/repos
 Repository priorities, names and external repositories, one per line as
-.IR "priority name url" " [" official "] [" immutable "] [" subtree "] [" insecure "] [" verify= ...] [ credentials= ...].
+.IR "priority name url" " [" official "] [" immutable "] [" subtree "] [" insecure "] [" verify= ...] [ credentials= ...] [ key= ...].
 Higher priority wins. The URL field may be a literal URL, the keyword
 .B mirror
 (filled in from the active line in
@@ -1548,6 +1552,11 @@ http exposes the login on the wire. Without it a credentials= repo over http is
 refused by
 .B add-repo
 and, if written by hand, its credentials are withheld.
+.BI key= FINGERPRINT
+is the primary fingerprint of the repository's signing key, the full 40 hex
+characters with no spaces (several separated by commas), as the repository's
+publisher gives it. Without it the key is pinned on first contact (see
+.BR "Key pinning" ).
 .TP
 .I /etc/slacker/credentials.d/
 Per\(hyrepository login credentials, one file per set, referenced from a repos
@@ -1884,6 +1893,32 @@ attack rather than trusted silently. (For a
 .B subtree
 repo the key is fetched from the parent/root URL, where Slackware keeps the one
 key that signs the whole tree.)
+.PP
+Trust on first use trusts whatever key the repository serves the first time.
+To check it beforehand, give the fingerprint the repository's publisher gives
+with
+.BI key= FINGERPRINT
+on its
+.I repos
+line (or to
+.BR add-repo ).
+Every primary key in the served
+.I GPG-KEY
+must then be one of the fingerprints given, before anything is pinned or
+imported and again on every later
+.BR update ;
+subkeys are pinned with it as usual. A key that does not match freezes the
+repository (as a changed key does); after fixing
+.BR key= ,
+.B trust-repo
+lifts the freeze and the next
+.B update
+checks the key again. Without
+.B key=
+nothing changes. A
+.B key=
+has no effect on a repository verified without GPG
+.RB ( verify=md5 " or " verify=none ).
 .PP
 .B Quarantine and trust.
 A repository that fails vetting \(em unreachable, or serving metadata that looks

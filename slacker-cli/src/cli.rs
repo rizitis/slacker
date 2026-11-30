@@ -352,12 +352,17 @@ pub(crate) enum Cmd {
     },
     /// Add a binary repository to the `repos` file.
     ///
-    /// `add-repo PRIORITY NAME URL [official] [immutable] [subtree] [verify=...]`.
+    /// `add-repo PRIORITY NAME URL [official] [immutable] [subtree] [verify=...] [key=...]`.
     /// URL must be http:// or https:// and unique. Separate words, no quotes
     /// (quote only a URL that contains shell-special characters). `immutable`
     /// keeps every package attributed to the repo out of clean-system.
     /// `subtree` marks a Slackware distribution subtree (extra/, patches/, ...)
     /// whose packages download from the parent (root) URL.
+    /// `key=FINGERPRINT` (40 hex characters, no spaces; several separated by
+    /// commas) is the repo key's primary fingerprint as its publisher gives
+    /// it: the key the repo serves is then checked against it before it is
+    /// pinned, and on every update; a key that does not match freezes the
+    /// repo. Without `key=` the key is pinned on first contact, as before.
     AddRepo {
         /// A whole number, not used by another repo; higher wins.
         priority: String,
@@ -365,8 +370,8 @@ pub(crate) enum Cmd {
         name: String,
         /// The repo's http:// or https:// address.
         url: String,
-        /// Optional flags: `official`, `immutable`, `subtree`, and/or
-        /// `verify=gpg,md5,...`.
+        /// Optional flags: `official`, `immutable`, `subtree`,
+        /// `verify=gpg,md5,...`, `credentials=NAME`, `insecure`, `key=FINGERPRINT`.
         flags: Vec<String>,
     },
     /// Remove a binary repository (by name) from the `repos` file.

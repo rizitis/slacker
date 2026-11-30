@@ -1,4 +1,12 @@
 - Update: slacker-cli
+    - New repos flag key=FINGERPRINT (also for add-repo): the full fingerprint
+      of the repo's signing key, as its publisher gives it. The key the repo
+      serves is checked against it before it is pinned and on every update;
+      a key that does not match freezes the repo. Without key= nothing changes
+      (the key is pinned on first contact, as before). An older slacker refuses
+      a repos file that uses key= (unknown flag).
+    - update, add-repo, vet-repo: a PACKAGES.TXT that cannot be fetched is
+      marked "failed" on its own line; the next line no longer runs into it.
     - After installing a kernel, the reboot reminder lists DKMS modules that
       are not built for it (read from /var/lib/dkms only).
     - install, upgrade and reinstall list the dependencies that are already

@@ -211,6 +211,12 @@ pub struct Repo {
     /// like any third-party repo's, with no code change. `PACKAGE REQUIRED` in
     /// PACKAGES.TXT is read either way.
     pub dep: bool,
+    /// `key=FPR[,FPR...]` on the repos line: the primary fingerprint(s) of
+    /// the GPG key the repo is expected to serve, as its publisher gives them.
+    /// Empty means trust on first use, as before. When set, every primary key
+    /// in the repo's GPG-KEY must be one of these, on first contact and on
+    /// every later update; see gpg::import_key.
+    pub key: Vec<String>,
 }
 
 impl Repo {
@@ -1231,6 +1237,7 @@ fn parse_repos(
         let mut credentials: Option<String> = None;
         let mut insecure = false;
         let mut dep = false;
+        let mut key: Vec<String> = Vec::new();
         for flag in fields {
             if flag == "official" {
                 official = true;
@@ -1257,9 +1264,23 @@ fn parse_repos(
                     ));
                 }
                 credentials = Some(name.to_string());
+            } else if let Some(v) = flag.strip_prefix("key=") {
+                for f in v.split(',') {
+                    let f = f.to_ascii_uppercase();
+                    if f.len() != 40 || !f.chars().all(|c| c.is_ascii_hexdigit()) {
+                        return Err(format!(
+                            "repos:{}: key= takes the key's full 40-character fingerprint, \
+                             without spaces (several separated by commas)",
+                            lineno + 1
+                        ));
+                    }
+                    if !key.contains(&f) {
+                        key.push(f);
+                    }
+                }
             } else {
                 return Err(format!(
-                    "repos:{}: unknown flag '{flag}' (allowed: official, immutable, subtree, insecure, verify=..., credentials=...)",
+                    "repos:{}: unknown flag '{flag}' (allowed: official, immutable, subtree, insecure, verify=..., credentials=..., key=...)",
                     lineno + 1
                 ));
             }
@@ -1276,6 +1297,7 @@ fn parse_repos(
             credentials,
             insecure,
             dep,
+            key,
         });
     }
 
@@ -1766,6 +1788,25 @@ mod tests {
         .unwrap();
         assert!(!repos.iter().find(|r| r.name == "slackware").unwrap().dep);
         assert!(repos.iter().find(|r| r.name == "patches").unwrap().dep);
+    }
+
+    #[test]
+    fn repos_key_flag_takes_full_fingerprints_only() {
+        let fpr = "550627ef1d1ac4d98be05171a91e4becc1db2672";
+        let (repos, _t) = parse_repos(
+            &format!("40 lb https://x/ key={fpr}\n30 two https://y/ key={fpr},{}\n20 none https://z/\n", "A".repeat(40)),
+            None,
+        )
+        .unwrap();
+        let get = |n: &str| repos.iter().find(|r| r.name == n).unwrap().key.clone();
+        assert_eq!(get("lb"), vec![fpr.to_uppercase()]);
+        assert_eq!(get("two"), vec![fpr.to_uppercase(), "A".repeat(40)]);
+        assert!(get("none").is_empty(), "no key= means trust on first use, as before");
+        // A short key id, spaces cut into words, or no value are refused.
+        assert!(parse_repos("40 x https://x/ key=A91E4BECC1DB2672\n", None).is_err());
+        assert!(parse_repos("40 x https://x/ key=5506 27EF\n", None).is_err());
+        assert!(parse_repos("40 x https://x/ key=\n", None).is_err());
+        assert!(parse_repos(&format!("40 x https://x/ key={}\n", "G".repeat(40)), None).is_err());
     }
 
     #[test]
