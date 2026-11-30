@@ -1334,7 +1334,10 @@ repository whose key is pinned, a signed list whose signature cannot be verified
 (the key expired or was revoked, or its public key is missing) means the
 repository is not used, as with
 .IR gpg ;
-a list that is not signed at all is used with md5 and a warning. If neither
+so is a list that is not signed at all (if its publisher stopped signing on
+purpose, set
+.I verify=md5
+on its repos line, at your own risk). If neither
 md5 nor sha is available, installation stops. A comma list such as
 .I gpg,md5,sha
 REQUIRES those methods: if one is absent slacker stops and explains how to relax

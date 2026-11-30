@@ -1,4 +1,8 @@
 - Update: slacker-cli
+    - A repo with a pinned key is no longer used when its list is unsigned, or
+      signed by a key that expired or was revoked; before, it went on with md5
+      only. A publisher who stopped signing on purpose needs verify=md5 on the
+      repo's line.
     - A repo with a pinned key whose signed list cannot be verified (the key
       expired or was revoked) is no longer used with md5 only; update says so.
       A pinned repo that stops signing its list gets a warning.

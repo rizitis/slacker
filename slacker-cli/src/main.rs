@@ -3342,9 +3342,9 @@ fn update_one_repo(
             }
         }
         // A repo with a pinned key has shown it signs its lists. A signature
-        // that is there but cannot be verified (expired or revoked key, no
-        // public key) then means the repo is not used, as with verify=gpg,
-        // instead of quietly going on with md5.
+        // that is missing, or there but not verifiable (expired or revoked key,
+        // no public key), then means the repo is not used, as with verify=gpg,
+        // instead of going on with md5.
         let pinned_key = !gpg::pinned(&cfg.state_dir, &r.name).is_empty();
         match gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir) {
             Ok(gpg::Verify::Good(signer)) => {
@@ -3358,13 +3358,21 @@ fn update_one_repo(
                     return false;
                 }
                 if pinned_key {
+                    // It signed before (its key is pinned): an unsigned list now
+                    // could be anyone's, packages and md5s included.
+                    println!(
+                        "{}",
+                        ui::red("  GPG: this repo has a pinned key but its list is not signed (no CHECKSUMS.md5.asc) — this repo will NOT be used.")
+                    );
                     println!(
                         "  {}",
-                        ui::yellow("GPG: this repo has a pinned key but its list is not signed (no CHECKSUMS.md5.asc) — md5 only")
+                        ui::dim("if its publisher stopped signing on purpose, add verify=md5 to its line in the repos file (at your own risk)")
                     );
-                } else {
-                    println!("  {}", ui::dim("GPG: no signature provided (skipped)"));
+                    repo::invalidate_metadata(r, &cfg.cache_dir);
+                    out.failed_verify.push(r.name.clone());
+                    return false;
                 }
+                println!("  {}", ui::dim("GPG: no signature provided (skipped)"));
             }
             Ok(gpg::Verify::Tampered(m)) => {
                 // Bad signature / key-substitution: hostile regardless of policy.
