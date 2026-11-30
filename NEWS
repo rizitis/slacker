@@ -1,4 +1,5 @@
 - Update: slacker-cli
+    - Update `slacker <cmd> --help`
     - del-repo also removes the repo's pinned GPG key and trust state, so a
       repo added again under the same name starts afresh.
     - A repo with a pinned key is no longer used when its list is unsigned, or
