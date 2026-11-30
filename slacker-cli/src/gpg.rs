@@ -199,6 +199,14 @@ fn write_pin(repo_: &Repo, state_root: &Path, k: &FetchedKey) -> Result<(), Stri
     std::fs::write(&pin, format!("{}\n", k.all.join("\n"))).map_err(|e| format!("write {}: {e}", pin.display()))
 }
 
+/// Drop a repo's pin and the copy of its GPG-KEY. The key itself stays in
+/// the keyring (another repo may share it); it is only ever accepted through
+/// a pin.
+pub fn forget_key(state_root: &Path, repo_name: &str) {
+    let _ = std::fs::remove_file(pin_path(state_root, repo_name));
+    let _ = std::fs::remove_file(keyring_dir(state_root).join(format!("{repo_name}-GPG-KEY")));
+}
+
 /// The fingerprints pinned for a repo (empty when none).
 pub fn pinned(state_root: &Path, repo_name: &str) -> Vec<String> {
     read_pin(state_root, repo_name)
@@ -490,5 +498,243 @@ mod tests {
         assert!(key_mismatch("r", &v(&[A, B]), &v(&[A, B])).is_none());
         // A file with no primary key never matches.
         assert!(key_mismatch("r", &v(&[A]), &[]).is_some());
+    }
+}
+
+/// Tests that run the real `gpg` against keys made for the test, in scratch
+/// directories, with `file://` repos. Skipped (they pass, saying so) when no
+/// gpg can be run.
+#[cfg(test)]
+mod gpg_tool_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static N: AtomicUsize = AtomicUsize::new(0);
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            for h in ["pub", "state/gpg"] {
+                let _ = Command::new("gpgconf")
+                    .args(["--homedir", &self.0.join(h).to_string_lossy(), "--kill", "all"])
+                    .output();
+            }
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch() -> Option<Scratch> {
+        if Command::new(gpg_bin()).arg("--version").output().map(|o| !o.status.success()).unwrap_or(true) {
+            eprintln!("gpg not available: test skipped");
+            return None;
+        }
+        let d = std::env::temp_dir().join(format!(
+            "slacker-gpg-test-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        for sub in ["pub", "state", "repo"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        set_mode_700(&d.join("pub"));
+        Some(Scratch(d))
+    }
+
+    fn gpg(home: &Path, args: &[&str]) -> std::process::Output {
+        Command::new(gpg_bin())
+            .args(["--homedir", &home.to_string_lossy(), "--batch", "--yes", "--passphrase", ""])
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    /// Make a publisher key; returns its primary fingerprint.
+    fn make_key(s: &Scratch, who: &str, expire: &str) -> String {
+        let home = s.0.join("pub");
+        let uid = format!("{who} <{who}@test>");
+        let o = gpg(&home, &["--quick-gen-key", &uid, "default", "default", expire]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let o = gpg(&home, &["--with-colons", "--list-keys", &format!("{who}@test")]);
+        parse_primary_fpr_colons(&String::from_utf8_lossy(&o.stdout))[0].clone()
+    }
+
+    /// Serve `who`'s key as the repo's GPG-KEY.
+    fn serve_key(s: &Scratch, who: &[&str]) {
+        let home = s.0.join("pub");
+        let mut args = vec!["--armor", "--export"];
+        let ids: Vec<String> = who.iter().map(|w| format!("{w}@test")).collect();
+        args.extend(ids.iter().map(String::as_str));
+        let o = gpg(&home, &args);
+        std::fs::write(s.0.join("repo/GPG-KEY"), o.stdout).unwrap();
+    }
+
+    /// Write CHECKSUMS.md5 and sign it with `who` (None: no signature).
+    fn sign_list(s: &Scratch, who: Option<&str>) {
+        let list = s.0.join("repo/CHECKSUMS.md5");
+        std::fs::write(&list, "d41d8cd98f00b204e9800998ecf8427e  ./PACKAGES.TXT\n").unwrap();
+        let asc = s.0.join("repo/CHECKSUMS.md5.asc");
+        let _ = std::fs::remove_file(&asc);
+        if let Some(w) = who {
+            let home = s.0.join("pub");
+            let o = gpg(
+                &home,
+                &["--local-user", &format!("{w}@test"), "--armor", "--detach-sign", "-o", &asc.to_string_lossy(), &list.to_string_lossy()],
+            );
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        }
+    }
+
+    fn repo(s: &Scratch, key: &[&str]) -> Repo {
+        Repo {
+            name: "t".into(),
+            url: format!("file://{}", s.0.join("repo").display()),
+            priority: 50,
+            official: false,
+            immutable: false,
+            subtree: false,
+            verify: None,
+            credentials: None,
+            insecure: false,
+            dep: false,
+            key: key.iter().map(|k| k.to_string()).collect(),
+        }
+    }
+
+    fn state(s: &Scratch) -> PathBuf {
+        s.0.join("state")
+    }
+
+    fn verify(s: &Scratch, r: &Repo) -> Verify {
+        let d = s.0.join("repo");
+        verify_against_pin(r, &state(s), &d.join("CHECKSUMS.md5"), &d.join("CHECKSUMS.md5.asc"), "CHECKSUMS.md5")
+            .unwrap()
+    }
+
+    #[test]
+    fn first_contact_pins_and_a_changed_key_is_refused() {
+        let Some(s) = scratch() else { return };
+        let a = make_key(&s, "a", "never");
+        make_key(&s, "b", "never");
+        serve_key(&s, &["a"]);
+        let r = repo(&s, &[]);
+        assert!(matches!(import_key(&r, &state(&s)), Ok(ImportOutcome::NewlyPinned(_))));
+        assert_eq!(pinned(&state(&s), "t")[0], a);
+        assert!(matches!(import_key(&r, &state(&s)), Ok(ImportOutcome::AlreadyTrusted)));
+        serve_key(&s, &["b"]);
+        assert!(matches!(import_key(&r, &state(&s)), Err(ImportError::KeyChanged(_))));
+        assert_eq!(pinned(&state(&s), "t")[0], a, "a changed key never replaces the pin");
+    }
+
+    #[test]
+    fn key_flag_refuses_another_key_and_pins_nothing() {
+        let Some(s) = scratch() else { return };
+        let a = make_key(&s, "a", "never");
+        make_key(&s, "b", "never");
+        serve_key(&s, &["b"]);
+        let r = repo(&s, &[&a]);
+        assert!(matches!(import_key(&r, &state(&s)), Err(ImportError::KeyMismatch(_))));
+        assert!(pinned(&state(&s), "t").is_empty());
+        // The right key and a stranger next to it is refused too.
+        serve_key(&s, &["a", "b"]);
+        assert!(matches!(import_key(&r, &state(&s)), Err(ImportError::KeyMismatch(_))));
+        serve_key(&s, &["a"]);
+        assert!(matches!(import_key(&r, &state(&s)), Ok(ImportOutcome::NewlyPinned(_))));
+    }
+
+    #[test]
+    fn key_flag_moves_the_pin_to_the_new_key_it_names() {
+        let Some(s) = scratch() else { return };
+        let a = make_key(&s, "a", "never");
+        let b = make_key(&s, "b", "never");
+        serve_key(&s, &["a"]);
+        import_key(&repo(&s, &[]), &state(&s)).ok().unwrap();
+        // During the change both are listed; the old one still passes.
+        let r = repo(&s, &[&a, &b]);
+        assert!(matches!(import_key(&r, &state(&s)), Ok(ImportOutcome::AlreadyTrusted)));
+        serve_key(&s, &["b"]);
+        assert!(matches!(import_key(&r, &state(&s)), Ok(ImportOutcome::Replaced(_, _))));
+        assert_eq!(pinned(&state(&s), "t")[0], b);
+        sign_list(&s, Some("b"));
+        assert!(matches!(verify(&s, &r), Verify::Good(_)));
+    }
+
+    #[test]
+    fn signatures_are_checked_against_the_pin() {
+        let Some(s) = scratch() else { return };
+        make_key(&s, "a", "never");
+        make_key(&s, "b", "never");
+        serve_key(&s, &["a"]);
+        let r = repo(&s, &[]);
+        import_key(&r, &state(&s)).ok().unwrap();
+        sign_list(&s, Some("a"));
+        assert!(matches!(verify(&s, &r), Verify::Good(_)));
+        // Altered after signing.
+        std::fs::write(s.0.join("repo/CHECKSUMS.md5"), "00000000000000000000000000000000  ./x\n").unwrap();
+        assert!(matches!(verify(&s, &r), Verify::Tampered(_)));
+        // Signed by a key in the keyring (another repo's) that is not this pin.
+        let mut other = repo(&s, &[]);
+        other.name = "other".into();
+        serve_key(&s, &["b"]);
+        import_key(&other, &state(&s)).ok().unwrap();
+        sign_list(&s, Some("b"));
+        assert!(matches!(verify(&s, &r), Verify::Tampered(_)));
+        // No signature at all.
+        sign_list(&s, None);
+        assert!(matches!(verify(&s, &r), Verify::NoSignature));
+    }
+
+    #[test]
+    fn an_expired_key_is_reported_as_expired() {
+        let Some(s) = scratch() else { return };
+        make_key(&s, "e", "seconds=8");
+        serve_key(&s, &["e"]);
+        sign_list(&s, Some("e"));
+        let r = repo(&s, &[]);
+        import_key(&r, &state(&s)).ok().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        match verify(&s, &r) {
+            Verify::Unverifiable(m) => assert!(m.contains("EXPIRED"), "{m}"),
+            _ => panic!("an expired key must not verify"),
+        }
+    }
+
+    #[test]
+    fn a_revoked_key_is_reported_as_revoked() {
+        let Some(s) = scratch() else { return };
+        let f = make_key(&s, "v", "never");
+        serve_key(&s, &["v"]);
+        sign_list(&s, Some("v"));
+        let r = repo(&s, &[]);
+        import_key(&r, &state(&s)).ok().unwrap();
+        // The publisher revokes it; the next update fetches the key again.
+        let home = s.0.join("pub");
+        let rev = std::fs::read_to_string(home.join(format!("openpgp-revocs.d/{f}.rev"))).unwrap();
+        let cert = s.0.join("rev.asc");
+        std::fs::write(&cert, rev.replace(":-----BEGIN", "-----BEGIN")).unwrap();
+        assert!(gpg(&home, &["--import", &cert.to_string_lossy()]).status.success());
+        serve_key(&s, &["v"]);
+        import_key(&r, &state(&s)).ok().unwrap();
+        match verify(&s, &r) {
+            Verify::Unverifiable(m) => assert!(m.contains("REVOKED"), "{m}"),
+            _ => panic!("a revoked key must not verify"),
+        }
+    }
+
+    #[test]
+    fn forget_key_drops_the_pin_and_a_scratch_fetch_touches_no_state() {
+        let Some(s) = scratch() else { return };
+        make_key(&s, "a", "never");
+        serve_key(&s, &["a"]);
+        let r = repo(&s, &[]);
+        // Fetching into a scratch dir (trust-repo --dry-run) writes nothing in STATE_DIR.
+        let k = fetch_key_into(&r, &s.0.join("scratch")).unwrap();
+        assert!(!k.all.is_empty());
+        assert!(!state(&s).join("gpg").exists());
+        import_key(&r, &state(&s)).ok().unwrap();
+        assert!(!pinned(&state(&s), "t").is_empty());
+        forget_key(&state(&s), "t");
+        assert!(pinned(&state(&s), "t").is_empty());
+        assert!(!keyring_dir(&state(&s)).join("t-GPG-KEY").exists());
     }
 }

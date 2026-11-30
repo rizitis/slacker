@@ -1096,7 +1096,9 @@ The line is validated and, on confirmation, the repo is fetched and vetted (see
 .B del-repo \fINAME\fR
 Remove a binary repository (by name) from the
 .I repos
-file.
+file, together with its pinned GPG key and its trust and quarantine state, so
+a repository added again under the same name starts afresh (its key is pinned
+and shown on first contact). Its cached metadata and packages stay in the cache.
 .TP
 .B pri-repo \fIPRIORITY NAME\fR
 Change the priority of an existing repository in the

@@ -385,6 +385,16 @@ pub(crate) fn cmd_del_repo(cli: &Cli, cfg: &Config, name: &str) -> Result<Outcom
     }
     std::fs::write(&path, candidate).map_err(|e| format!("write {}: {e}", path.display()))?;
     println!("{}", ui::green(&format!("Removed repo '{name}'.")));
+    // Its pinned key and trust state go with it, so a repo added again under
+    // this name starts afresh (its key is pinned and shown on first contact)
+    // instead of inheriting them.
+    gpg::forget_key(&cfg.state_dir, name);
+    repo::clear_quarantine(&cfg.state_dir, name);
+    repo::unmark_trusted(&cfg.state_dir, name);
+    println!(
+        "{}",
+        ui::dim("its pinned GPG key and trust state were removed with it.")
+    );
     println!(
         "{}",
         ui::dim("its cached metadata and downloaded packages are left in the cache; \

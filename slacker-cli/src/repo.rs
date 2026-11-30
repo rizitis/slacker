@@ -537,7 +537,11 @@ pub(crate) fn read_text_lossy(path: &std::path::Path) -> std::io::Result<String>
 pub fn load_repo(repo: &Repo, cache_root: &Path, arch: &str) -> Result<Vec<AvailPkg>, String> {
     let dir = repo.cache_subdir(cache_root);
     let pkg_text = read_text_lossy(&dir.join(PACKAGES_TXT)).map_err(|e| {
-        format!("missing metadata for repo '{}' ({e}); run `slacker update` first", repo.name)
+        format!(
+            "missing metadata for repo '{}' ({e}); run `slacker update` first \
+             (if it was run, its output says why the list of '{}' was not accepted)",
+            repo.name, repo.name
+        )
     })?;
 
     let md5_map = match read_text_lossy(&dir.join(CHECKSUMS)) {
