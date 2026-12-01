@@ -353,14 +353,8 @@ struct Lock {
 /// may remain, but it carries no lock without a live owner).
 fn acquire_lock() -> Result<Lock, String> {
     use std::io::Write as _;
-    use std::os::unix::io::AsRawFd;
 
     const LOCK_PATH: &str = "/run/slacker.lock";
-    const LOCK_EX: i32 = 2; // exclusive
-    const LOCK_NB: i32 = 4; // non-blocking
-    extern "C" {
-        fn flock(fd: i32, operation: i32) -> i32;
-    }
 
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -372,16 +366,23 @@ fn acquire_lock() -> Result<Lock, String> {
         .open(LOCK_PATH)
         .map_err(|e| format!("cannot open lock file {LOCK_PATH}: {e}"))?;
 
-    let rc = unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) };
-    if rc != 0 {
-        let who = std::fs::read_to_string(LOCK_PATH)
-            .ok()
-            .and_then(|s| s.trim().parse::<i32>().ok())
-            .map(|p| format!(" (PID {p})"))
-            .unwrap_or_default();
-        return Err(format!(
-            "another slacker is already running{who}; wait for it to finish and try again"
-        ));
+    // File::try_lock is flock(LOCK_EX | LOCK_NB) on Linux. Only WouldBlock
+    // means another slacker holds it; any other error is reported as is.
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            let who = std::fs::read_to_string(LOCK_PATH)
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok())
+                .map(|p| format!(" (PID {p})"))
+                .unwrap_or_default();
+            return Err(format!(
+                "another slacker is already running{who}; wait for it to finish and try again"
+            ));
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            return Err(format!("cannot lock {LOCK_PATH}: {e}"));
+        }
     }
 
     // We hold the lock: record our PID for the message the *next* caller sees.

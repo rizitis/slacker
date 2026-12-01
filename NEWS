@@ -1,4 +1,5 @@
 - Update: slacker-cli
+    - Lock file taken with `std File::try_lock;` a real lock error is now reported as such
     - Ready for CHECKSUMS.sha512 (and its .asc), next to CHECKSUMS.md5 or
       instead of it: its signature, PACKAGES.TXT, MANIFEST and packages are
       checked by it. VERIFY's "sha" covers SHA-256 and SHA-512.
