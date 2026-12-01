@@ -155,7 +155,9 @@ should be run once before the first
 Check every configured repository for pending updates since the last update, one
 status line per repo. The official repo is checked via its ChangeLog; external
 repos by comparing CHECKSUMS.md5 against the cached copy. Exits 100 if any repo
-has updates pending.
+has updates pending. The status lines go to standard output; when updates are
+pending, the closing line goes to standard error, as with slackpkg, so a cron
+job that discards standard output still mails it to root.
 .TP
 .B show-changelog \fR[\fIREPO\fR]
 Page the ChangeLog of the official (tracked) repository, fetched from the

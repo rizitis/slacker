@@ -1931,7 +1931,9 @@ pub(crate) fn cmd_check_updates(cfg: &Config) -> Result<Outcome, String> {
     }
     warn_unverified_repos(cfg);
     if any_pending {
-        println!("\n{}", ui::blue("Run `slacker update` then `slacker upgrade-all`."));
+        // On stderr, like slackpkg's check-updates: cron discards stdout
+        // (run-parts ... 1> /dev/null), so only this line reaches root's mail.
+        eprintln!("\n{}", ui::blue_err("Run `slacker update` then `slacker upgrade-all`."));
         Ok(Outcome::Pending)
     } else if any_unknown {
         Ok(Outcome::Ok)
