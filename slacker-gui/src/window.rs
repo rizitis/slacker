@@ -383,6 +383,15 @@ fn show_about(window: &gtk::ApplicationWindow) {
         .license_type(gtk::License::Apache20)
         .build();
     about.add_credit_section(Some("Maintainer"), &["rizitis"]);
+    about.add_credit_section(
+        Some("Collaborators"),
+        &[
+            "conraid https://forge.slackware.nl/conraid",
+            "danix https://forge.slackware.nl/danix",
+            "n4t3r https://forge.slackware.nl/n4t3r",
+            "gegechris99 https://forge.slackware.nl/gegechris99",
+        ],
+    );
     about.present(Some(window));
 }
 

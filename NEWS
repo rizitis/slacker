@@ -1,3 +1,5 @@
+- Update: slacker-gui
+    - credit @conraid, @danix, @n4t3r and @gegechris99 as collaborators
 - Update: slacker-cli
     - Lock file taken with `std File::try_lock;` a real lock error is now reported as such
     - Ready for CHECKSUMS.sha512 (and its .asc), next to CHECKSUMS.md5 or
