@@ -214,7 +214,7 @@ fn run(cli: &Cli) -> Result<Outcome, String> {
         duplicate_guard(cli, &cfg)?;
     }
     match &cli.command {
-        Cmd::Update { mode } => cmd_update(cli, &cfg, mode.as_deref()),
+        Cmd::Update { mode, force } => cmd_update(cli, &cfg, mode.as_deref(), *force),
         Cmd::Search { partial, exact, pattern } => {
             cmd_search(&cfg, pattern, *partial || (cfg.search_partial && !*exact))
         }
@@ -2611,7 +2611,7 @@ fn verify_unavailable_error(repo: &str, check: config::Check, config_dir: &std::
     let what = match check {
         config::Check::Gpg => "a GPG signature (CHECKSUMS.md5.asc)",
         config::Check::Md5 => "an md5 checksum (CHECKSUMS.md5)",
-        config::Check::Sha => "a SHA-256 checksum (CHECKSUMS.sha256)",
+        config::Check::Sha => "a SHA checksum (CHECKSUMS.sha256 or CHECKSUMS.sha512)",
     };
     format!(
         "repo '{repo}': '{}' verification is required, but this repo does not provide {what}.\n\
@@ -2747,6 +2747,20 @@ fn fetch_and_verify_metered(
         }
 
         if want_sha {
+            // `sha` covers SHA-256 (CHECKSUMS.sha256) and SHA-512
+            // (CHECKSUMS.sha512): each one the repo lists is checked.
+            if let Some(expected) = &p.sha512 {
+                let got = download::sha512_file(dest)?;
+                if &got != expected {
+                    return Err(format!(
+                        "sha512 mismatch for {}: expected {expected}, got {got} \
+                         (the package may be corrupt or the checksum file is wrong)",
+                        p.filename
+                    ));
+                }
+                any_checked = true;
+                checks.push("sha512".into());
+            }
             match &p.sha {
                 Some(expected) => {
                     let got = download::sha256_file(dest)?;
@@ -2760,6 +2774,7 @@ fn fetch_and_verify_metered(
                     any_checked = true;
                     checks.push("sha".into());
                 }
+                None if p.sha512.is_some() => {}
                 None => {
                     if policy.requires(config::Check::Sha) {
                         return Err(verify_unavailable_error(
@@ -3147,6 +3162,8 @@ struct UpdateOutcomes {
     hard_frozen: Vec<String>,
     /// PACKAGES.TXT did not match its CHECKSUMS.md5; cache left unchanged.
     inconsistent: Vec<String>,
+    /// One of them did not match its CHECKSUMS.sha512 (for the wording).
+    inconsistent_sha512: bool,
     /// The mirror's PACKAGES.TXT is dated before the cached one and was not
     /// taken; cache left unchanged.
     older: Vec<String>,
@@ -3164,12 +3181,40 @@ enum OlderList {
 /// Refresh one repo's metadata. Returns true when the repo ended up with a
 /// fresh, usable package list; false on any failure (the reason is printed and,
 /// where it applies, recorded in `out`).
+/// Verify a repo's checksums lists (CHECKSUMS.md5 and, when there,
+/// CHECKSUMS.sha512) and return one verdict. When one list verifies and the
+/// other does not, the other is dropped from the cache, so none of its hashes
+/// are used, and a note says so.
+fn verify_repo_lists(cfg: &Config, r: &config::Repo) -> Result<gpg::Verify, String> {
+    let (verdict, dropped) = gpg::combine_lists(gpg::verify_lists(r, &cfg.cache_dir, &cfg.state_dir));
+    for (list, why) in dropped {
+        let _ = std::fs::remove_file(repo::meta_path(r, &cfg.cache_dir, list));
+        println!("  {}", ui::dim(&format!("{list}: {why} — not used")));
+    }
+    verdict
+}
+
 fn update_one_repo(
     cfg: &Config,
     r: &config::Repo,
     track_changelog: bool,
     older: OlderList,
     out: &mut UpdateOutcomes,
+) -> bool {
+    // Without CHECKSUMS.sha512: upgrade-dist calls this one and is left as it
+    // was until it is reviewed on its own.
+    update_one_repo_with(cfg, r, track_changelog, older, out, false)
+}
+
+/// `update_one_repo`, saying whether to fetch and check CHECKSUMS.sha512
+/// (`update` does).
+fn update_one_repo_with(
+    cfg: &Config,
+    r: &config::Repo,
+    track_changelog: bool,
+    older: OlderList,
+    out: &mut UpdateOutcomes,
+    sha512: bool,
 ) -> bool {
     println!("{}", ui::blue(&format!("Updating '{}' (priority {}):", r.name, r.priority)));
 
@@ -3196,12 +3241,13 @@ fn update_one_repo(
             confirm("  Use the older list anyway?", false)
         }
     };
-    if let Err(e) = repo::update_repo(
+    if let Err(e) = repo::update_repo_with(
         r,
         &cfg.cache_dir,
         track_changelog,
         r.checks_packages_txt(&cfg.verify),
         &mut accept_older,
+        sha512,
     ) {
         if e.starts_with(repo::OLDER_PREFIX) {
             // Nothing was written: the cache keeps the newer list. Not a reason
@@ -3210,7 +3256,8 @@ fn update_one_repo(
             out.older.push(r.name.clone());
             return false;
         }
-        if e.starts_with(repo::MISMATCH_PREFIX) {
+        if e.starts_with(repo::MISMATCH_PREFIX) || e.starts_with(repo::MISMATCH_SHA512_PREFIX) {
+            out.inconsistent_sha512 |= e.starts_with(repo::MISMATCH_SHA512_PREFIX);
             // The mirror answered, but with files from different moments.
             // Nothing was written, so the cache is as it was and the next
             // update tries again. Not a reason to freeze the repo.
@@ -3346,7 +3393,12 @@ fn update_one_repo(
         // no public key), then means the repo is not used, as with verify=gpg,
         // instead of going on with md5.
         let pinned_key = !gpg::pinned(&cfg.state_dir, &r.name).is_empty();
-        match gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir) {
+        let verdict = if sha512 {
+            verify_repo_lists(cfg, r)
+        } else {
+            gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir)
+        };
+        match verdict {
             Ok(gpg::Verify::Good(signer)) => {
                 println!("  {}", ui::green(&format!("GPG: good signature ({signer})")))
             }
@@ -3360,13 +3412,21 @@ fn update_one_repo(
                 if pinned_key {
                     // It signed before (its key is pinned): an unsigned list now
                     // could be anyone's, packages and md5s included.
+                    // A repo that ships only CHECKSUMS.sha512 is named by it.
+                    let only512 = !repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS).exists()
+                        && repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS_SHA512).exists();
+                    let (sig, relax) = if only512 {
+                        ("CHECKSUMS.sha512.asc", "verify=sha")
+                    } else {
+                        ("CHECKSUMS.md5.asc", "verify=md5")
+                    };
                     println!(
                         "{}",
-                        ui::red("  GPG: this repo has a pinned key but its list is not signed (no CHECKSUMS.md5.asc) — this repo will NOT be used.")
+                        ui::red(&format!("  GPG: this repo has a pinned key but its list is not signed (no {sig}) — this repo will NOT be used."))
                     );
                     println!(
                         "  {}",
-                        ui::dim("if its publisher stopped signing on purpose, add verify=md5 to its line in the repos file (at your own risk)")
+                        ui::dim(&format!("if its publisher stopped signing on purpose, add {relax} to its line in the repos file (at your own risk)"))
                     );
                     repo::invalidate_metadata(r, &cfg.cache_dir);
                     out.failed_verify.push(r.name.clone());
@@ -3499,9 +3559,10 @@ fn vet_repo(cfg: &Config, r: &config::Repo) -> Vec<String> {
     //    against a key we can pin. md5 alone is integrity, not authenticity.
     if policy.wants(config::Check::Gpg) {
         let asc = repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS_ASC);
-        if !asc.exists() {
+        let asc512 = repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS_SHA512_ASC);
+        if !asc.exists() && !asc512.exists() {
             issues.push(
-                "ships no GPG signature (CHECKSUMS.md5.asc) — packages cannot be authenticated \
+                "ships no GPG signature (CHECKSUMS.md5.asc or CHECKSUMS.sha512.asc) — packages cannot be authenticated \
                  (set verify=md5 on this repo if you accept md5-only integrity)"
                     .into(),
             );
@@ -3522,7 +3583,7 @@ fn vet_repo(cfg: &Config, r: &config::Repo) -> Vec<String> {
                 Ok(gpg::ImportOutcome::AlreadyTrusted) => {}
                 Err(e) => issues.push(format!("GPG key problem: {}", e.message())),
             }
-            match gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir) {
+            match verify_repo_lists(cfg, r) {
                 Ok(gpg::Verify::Good(_)) => {}
                 Ok(gpg::Verify::NoSignature) => {
                     issues.push("signature file is present but empty or unreadable".into())
@@ -3982,7 +4043,7 @@ mod selection_tests {
         assert!(!requires_privilege(&Cmd::ShowChangelog { repo: None }));
         assert!(!requires_privilege(&Cmd::FileSearch { filename: "x".into() }));
         // mutating / cache-writing commands need root
-        assert!(requires_privilege(&Cmd::Update { mode: None }));
+        assert!(requires_privilege(&Cmd::Update { mode: None, force: false }));
         assert!(requires_privilege(&Cmd::UpgradeAll));
         assert!(requires_privilege(&Cmd::CleanCache { repos: vec![] }));
         assert!(requires_privilege(&Cmd::Frozen { names: vec![] }));
@@ -4020,6 +4081,7 @@ mod collect_tests {
             description: String::new(),
             md5: None,
             sha: None,
+            sha512: None,
             required: Vec::new(),
             conflicts: Vec::new(),
             suggests: String::new(),

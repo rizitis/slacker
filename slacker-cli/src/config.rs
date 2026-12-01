@@ -69,7 +69,7 @@ impl VerifyPolicy {
                     let c = match tok {
                         "gpg" => Check::Gpg,
                         "md5" => Check::Md5,
-                        "sha" | "sha256" => Check::Sha,
+                        "sha" | "sha256" | "sha512" => Check::Sha,
                         other => {
                             return Err(format!(
                                 "unknown verify method '{other}' (use gpg, md5, sha, all, or none)"
@@ -1644,6 +1644,11 @@ mod tests {
         // dedup + whitespace + sha256 alias
         assert_eq!(
             VerifyPolicy::parse("gpg, gpg, sha256").unwrap(),
+            VerifyPolicy::Required(vec![Check::Gpg, Check::Sha])
+        );
+        // sha512 is the same check: `sha` covers SHA-256 and SHA-512.
+        assert_eq!(
+            VerifyPolicy::parse("gpg,sha512,sha").unwrap(),
             VerifyPolicy::Required(vec![Check::Gpg, Check::Sha])
         );
         assert!(VerifyPolicy::parse("bogus").is_err());

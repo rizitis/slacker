@@ -1,4 +1,7 @@
 - Update: slacker-cli
+    - Ready for CHECKSUMS.sha512 (and its .asc), next to CHECKSUMS.md5 or
+      instead of it: its signature, PACKAGES.TXT, MANIFEST and packages are
+      checked by it. VERIFY's "sha" covers SHA-256 and SHA-512.
     - Update `slacker <cmd> --help`
     - del-repo also removes the repo's pinned GPG key and trust state, so a
       repo added again under the same name starts afresh.
@@ -27,6 +30,7 @@
       showed it).
     - update, add-repo, vet-repo: a PACKAGES.TXT that cannot be fetched is
       marked "failed" on its own line; the next line no longer runs into it.
+    - update --force: fetch every repo again, the up-to-date ones too.
     - After installing a kernel, the reboot reminder lists DKMS modules that
       are not built for it (read from /var/lib/dkms only).
     - install, upgrade and reinstall list the dependencies that are already

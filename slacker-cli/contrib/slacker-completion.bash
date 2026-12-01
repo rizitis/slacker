@@ -76,6 +76,7 @@ _slacker_dispatch() {
     if [[ $cur == -* ]]; then
         local flags="$_slacker_global_flags"
         case $sub in
+            update) flags+=' --force' ;;
             search) flags+=' --partial --exact' ;;
             info) flags+=' --tree --rdeps' ;;
             download) flags+=' -o --output' ;;

@@ -87,13 +87,20 @@ Print version and exit.
 .SH COMMANDS
 .SS Metadata
 .TP
-.B update \fR[\fBgpg\fR]
+.B update \fR[\fB\-\-force\fR] [\fBgpg\fR]
 First checks every active repository for changes (cheaply: the official repo by
 its ChangeLog, the others by comparing CHECKSUMS.md5) and prints a status table.
 If nothing has changed it stops with \fIAll up\-to\-date\fR and touches nothing.
 Otherwise it lists the repositories that have updates and lets you refresh all
 of them, a chosen subset (by number), or none. Only the repositories you pick
 are downloaded; the rest are left untouched.
+.B \-\-force
+lists every repository as one to refresh, the up\-to\-date ones marked
+.IR "up\-to\-date (forced)" ,
+with the same choice; frozen repositories stay skipped, and everything else
+(signatures, checksums, the older\-list question) is as in a normal update.
+It does not go with
+.BR gpg .
 .IP
 For each repository it refreshes,
 .B update
@@ -1344,6 +1351,29 @@ md5 nor sha is available, installation stops. A comma list such as
 .I gpg,md5,sha
 REQUIRES those methods: if one is absent slacker stops and explains how to relax
 it.
+.I sha
+covers both SHA\-256
+.RI ( CHECKSUMS.sha256 )
+and SHA\-512
+.RI ( CHECKSUMS.sha512 );
+.I sha256
+and
+.I sha512
+are accepted as the same word. A repository that ships
+.I CHECKSUMS.sha512
+with its signature
+.IR CHECKSUMS.sha512.asc ,
+next to
+.I CHECKSUMS.md5
+or instead of it, has that list verified against its pinned key like
+.IR CHECKSUMS.md5 ;
+it then also checks
+.I PACKAGES.TXT
+and, when no md5 is listed for it,
+.IR MANIFEST.bz2 ,
+and every package it lists is checked by its SHA\-512. When both lists are
+there and only one verifies, the other is not used. A bad signature on either
+freezes the repository.
 .I none
 disables verification. Override per repo with a
 .I verify=
@@ -1877,7 +1907,7 @@ broken at the source: remove it from
 .IR repos .
 .PP
 Before installation each package is checked according to the repo's policy: its
-md5 (and sha when provided) from the signature\-verified CHECKSUMS, and \(em when
+md5 (and SHA\-256 or SHA\-512 when provided) from the signature\-verified CHECKSUMS, and \(em when
 the policy includes gpg \(em its own detached
 .I .txz.asc
 signature, which most Slackware repositories ship per package. A bad per\-package

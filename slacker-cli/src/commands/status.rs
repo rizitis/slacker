@@ -1205,7 +1205,7 @@ fn status_full(cfg: &Config) -> Result<Outcome, String> {
                 if missing_meta.iter().any(|m| m == &r.name) {
                     continue;
                 }
-                match gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir) {
+                match gpg::combine_lists(gpg::verify_lists(r, &cfg.cache_dir, &cfg.state_dir)).0 {
                     Ok(gpg::Verify::Good(_)) => verified.push(r.name.as_str()),
                     Ok(gpg::Verify::NoSignature) => nosig.push(r.name.as_str()),
                     Ok(gpg::Verify::Tampered(_)) => tampered.push(r.name.clone()),
@@ -1285,8 +1285,16 @@ fn status_full(cfg: &Config) -> Result<Outcome, String> {
             &bad,
             "Metadata",
             &ui::red(&format!(
-                "the cached PACKAGES.TXT does not match its CHECKSUMS.md5: {} — run `slacker update`; \
+                "the cached PACKAGES.TXT does not match its {}: {} — run `slacker update`; \
                  nothing will be installed from it until then",
+                if list_mismatch.iter().any(|n| {
+                    cfg.repo_by_name(n)
+                        .is_some_and(|r| repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS_SHA512).exists())
+                }) {
+                    "CHECKSUMS.md5 or CHECKSUMS.sha512"
+                } else {
+                    "CHECKSUMS.md5"
+                },
                 list_mismatch.join(", ")
             )),
         );
@@ -1300,7 +1308,14 @@ fn status_full(cfg: &Config) -> Result<Outcome, String> {
         srow(
             &ok,
             "Metadata",
-            &ui::dim(&format!("PACKAGES.TXT matches CHECKSUMS.md5 in {list_checked} repo(s){extra}")),
+            &ui::dim(&format!(
+                "PACKAGES.TXT matches {} in {list_checked} repo(s){extra}",
+                if cfg.repos.iter().any(|r| repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS_SHA512).exists()) {
+                    "CHECKSUMS.md5 / CHECKSUMS.sha512"
+                } else {
+                    "CHECKSUMS.md5"
+                }
+            )),
         );
     } else if !list_unlisted.is_empty() {
         srow(

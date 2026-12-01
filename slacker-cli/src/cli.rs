@@ -58,9 +58,15 @@ pub(crate) enum Cmd {
     /// repo (see `trust-repo`). A repo with a pinned key is not used while its
     /// list is unsigned or signed by a key that expired or was revoked.
     /// `update gpg` does only the key step.
+    ///
+    /// `--force` fetches every repo again, the ones that look up to date too
+    /// (frozen repos stay skipped); everything else is as in a normal update.
     Update {
         /// `gpg`: import the repos' GPG keys instead.
         mode: Option<String>,
+        /// Fetch every repo again, even those that look up to date.
+        #[arg(long)]
+        force: bool,
     },
     /// Find a package by exact name; `--partial` lists every name containing it.
     ///

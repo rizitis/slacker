@@ -120,6 +120,7 @@ fn read_pin(state_root: &Path, repo_name: &str) -> Vec<String> {
 }
 
 /// Outcome of verifying a repo's checksums signature against the pinned key.
+#[derive(Clone)]
 pub enum Verify {
     /// No signature file present (repo doesn't ship one).
     NoSignature,
@@ -439,6 +440,59 @@ pub fn verify_checksums(repo_: &Repo, cache_root: &Path, state_root: &Path) -> R
     verify_against_pin(repo_, state_root, &data, &sig, "CHECKSUMS.md5")
 }
 
+/// Verify each checksums list a repo has in the cache against its signature:
+/// CHECKSUMS.md5 (whenever it is there, and always when there is no
+/// CHECKSUMS.sha512, so a repo with neither is reported as before) and
+/// CHECKSUMS.sha512 when it is there. One entry per list, in that order.
+pub fn verify_lists(repo_: &Repo, cache_root: &Path, state_root: &Path) -> Vec<(&'static str, Result<Verify, String>)> {
+    let has = |f: &str| repo::meta_path(repo_, cache_root, f).exists();
+    let mut out = Vec::new();
+    if has(repo::CHECKSUMS) || !has(repo::CHECKSUMS_SHA512) {
+        out.push((repo::CHECKSUMS, verify_checksums(repo_, cache_root, state_root)));
+    }
+    if has(repo::CHECKSUMS_SHA512) {
+        let sig = repo::meta_path(repo_, cache_root, repo::CHECKSUMS_SHA512_ASC);
+        let data = repo::meta_path(repo_, cache_root, repo::CHECKSUMS_SHA512);
+        out.push((repo::CHECKSUMS_SHA512, verify_against_pin(repo_, state_root, &data, &sig, "CHECKSUMS.sha512")));
+    }
+    out
+}
+
+/// One verdict for a repo's lists. With one list, its own. With two: an error
+/// or a bad signature in either wins; else good if one verifies (the other is
+/// returned to be dropped, with why); else the first one's.
+pub fn combine_lists(
+    results: Vec<(&'static str, Result<Verify, String>)>,
+) -> (Result<Verify, String>, Vec<(&'static str, String)>) {
+    if results.len() == 1 {
+        return (results.into_iter().next().unwrap().1, Vec::new());
+    }
+    if let Some((_, e)) = results.iter().find(|(_, r)| r.is_err()) {
+        return (e.clone(), Vec::new());
+    }
+    if let Some((_, Ok(Verify::Tampered(m)))) = results.iter().find(|(_, r)| matches!(r, Ok(Verify::Tampered(_)))) {
+        return (Ok(Verify::Tampered(m.clone())), Vec::new());
+    }
+    let good = results.iter().find_map(|(_, r)| match r {
+        Ok(Verify::Good(s)) => Some(s.clone()),
+        _ => None,
+    });
+    match good {
+        Some(signer) => {
+            let dropped = results
+                .into_iter()
+                .filter_map(|(f, r)| match r {
+                    Ok(Verify::NoSignature) => Some((f, "not signed".to_string())),
+                    Ok(Verify::Unverifiable(m)) => Some((f, m)),
+                    _ => None,
+                })
+                .collect();
+            (Ok(Verify::Good(signer)), dropped)
+        }
+        None => (results.into_iter().next().unwrap().1, Vec::new()),
+    }
+}
+
 /// Verify an arbitrary file against a detached `.asc` using the pinned key.
 pub fn verify_detached(
     repo_: &Repo,
@@ -682,6 +736,64 @@ mod gpg_tool_tests {
         // No signature at all.
         sign_list(&s, None);
         assert!(matches!(verify(&s, &r), Verify::NoSignature));
+    }
+
+    /// Write CHECKSUMS.sha512 and sign it with `who` (None: no signature).
+    fn sign_sha512(s: &Scratch, who: Option<&str>) {
+        let list = s.0.join("repo/CHECKSUMS.sha512");
+        std::fs::write(&list, format!("{}  ./PACKAGES.TXT\n", "a".repeat(128))).unwrap();
+        let asc = s.0.join("repo/CHECKSUMS.sha512.asc");
+        let _ = std::fs::remove_file(&asc);
+        if let Some(w) = who {
+            let o = gpg(
+                &s.0.join("pub"),
+                &["--local-user", &format!("{w}@test"), "--armor", "--detach-sign", "-o", &asc.to_string_lossy(), &list.to_string_lossy()],
+            );
+            assert!(o.status.success());
+        }
+    }
+
+    /// verify_lists reads the cache: point the "cache" at the repo dir.
+    fn lists(s: &Scratch, r: &Repo) -> (Result<Verify, String>, Vec<(&'static str, String)>) {
+        let cache = s.0.join("cache");
+        let dir = r.cache_subdir(&cache);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [repo::CHECKSUMS, repo::CHECKSUMS_ASC, repo::CHECKSUMS_SHA512, repo::CHECKSUMS_SHA512_ASC] {
+            let src = s.0.join("repo").join(f);
+            if src.exists() {
+                std::fs::copy(&src, dir.join(f)).unwrap();
+            }
+        }
+        combine_lists(verify_lists(r, &cache, &state(s)))
+    }
+
+    #[test]
+    fn a_sha512_list_is_verified_like_the_md5_one() {
+        let Some(s) = scratch() else { return };
+        make_key(&s, "a", "never");
+        make_key(&s, "b", "never");
+        serve_key(&s, &["a"]);
+        let r = repo(&s, &[]);
+        import_key(&r, &state(&s)).ok().unwrap();
+        // Only CHECKSUMS.sha512, signed by the pinned key.
+        sign_sha512(&s, Some("a"));
+        assert!(matches!(lists(&s, &r).0, Ok(Verify::Good(_))));
+        // Unsigned: like an unsigned CHECKSUMS.md5.
+        sign_sha512(&s, None);
+        assert!(matches!(lists(&s, &r).0, Ok(Verify::NoSignature)));
+        // Both lists: md5 good, sha512 unsigned -> good, sha512 dropped.
+        sign_list(&s, Some("a"));
+        let (v, dropped) = lists(&s, &r);
+        assert!(matches!(v, Ok(Verify::Good(_))));
+        assert_eq!(dropped.iter().map(|(f, _)| *f).collect::<Vec<_>>(), vec![repo::CHECKSUMS_SHA512]);
+        // A bad signature on either list is tampering, whatever the other says.
+        let mut other = repo(&s, &[]);
+        other.name = "other".into();
+        serve_key(&s, &["b"]);
+        import_key(&other, &state(&s)).ok().unwrap();
+        sign_sha512(&s, Some("b"));
+        assert!(matches!(lists(&s, &r).0, Ok(Verify::Tampered(_))));
     }
 
     #[test]

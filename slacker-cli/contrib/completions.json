@@ -2,7 +2,7 @@
   "_comment": "Source of truth for slacker shell completions. Two axes per command: selector (true => offers @repo/@_tag selectors when the word starts with @) and positional (the bare-word completion: installed | repo | template | repo:pkg | none). flags = extra subcommand-specific flags beyond the global set. Membership mirrors the completion arms in the merged hand-written bash. Regenerate outputs with: contrib/gen-completions.py",
   "_global_flags": ["--config-dir", "--yes", "-y", "--dry-run", "--no-deps", "--help", "-h", "--version", "-V"],
   "commands": {
-    "update":            {"selector": false, "positional": "none"},
+    "update":            {"selector": false, "positional": "none", "flags": ["--force"]},
     "search":            {"selector": false, "positional": "none", "flags": ["--partial", "--exact"]},
     "file-search":       {"selector": false, "positional": "none"},
     "info":              {"selector": false, "positional": "installed", "flags": ["--tree", "--rdeps"]},

@@ -695,6 +695,45 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(hash.to_string())
 }
 
+/// SHA-512 of a file, by `sha512sum` (coreutils), like `sha256_file`.
+pub fn sha512_file(path: &Path) -> Result<String, String> {
+    let out = std::process::Command::new("sha512sum")
+        .arg(path)
+        .output()
+        .map_err(|e| format!("run sha512sum: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("sha512sum failed for {}", path.display()));
+    }
+    sha512_from_output(&out.stdout).ok_or_else(|| format!("unexpected sha512sum output for {}", path.display()))
+}
+
+/// SHA-512 of bytes in memory, fed to `sha512sum` on stdin.
+pub fn sha512_bytes(data: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    let mut child = std::process::Command::new("sha512sum")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("run sha512sum: {e}"))?;
+    child
+        .stdin
+        .take()
+        .ok_or("sha512sum: no stdin")?
+        .write_all(data)
+        .map_err(|e| format!("sha512sum: {e}"))?;
+    let out = child.wait_with_output().map_err(|e| format!("sha512sum: {e}"))?;
+    if !out.status.success() {
+        return Err("sha512sum failed".into());
+    }
+    sha512_from_output(&out.stdout).ok_or_else(|| "unexpected sha512sum output".into())
+}
+
+fn sha512_from_output(out: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(out);
+    let hash = text.split_whitespace().next().unwrap_or("");
+    (hash.len() == 128 && hash.bytes().all(|c| c.is_ascii_hexdigit())).then(|| hash.to_ascii_lowercase())
+}
+
 fn hex(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -705,6 +744,19 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn sha512_of_bytes_and_files_by_sha512sum() {
+        // FIPS 180-2 test vector for "abc".
+        let abc = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+                   2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+        assert_eq!(sha512_bytes(b"abc").unwrap(), abc);
+        let f = std::env::temp_dir().join(format!("slacker_sha512_{}", std::process::id()));
+        std::fs::write(&f, b"abc").unwrap();
+        assert_eq!(sha512_file(&f).unwrap(), abc);
+        let _ = std::fs::remove_file(&f);
+    }
+
     use super::*;
 
     #[test]
