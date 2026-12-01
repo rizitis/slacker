@@ -69,7 +69,7 @@ Order inside `run()` (in `main.rs`):
 6. For commands that modify the system or the cache (`requires_privilege`): root is required (membership in `wheel` only changes the error message), plus the exclusive lock. Read-only commands also run as a normal user.
 7. Dispatch: one `match` that calls the command's `cmd_*`.
 
-**Exit codes** (`enum Outcome`): `0` Ok, `20` NothingFound, `50` SelfUpgrade (slacker upgraded itself, run it again), `100` Pending (check-updates found updates), `1` error. `2` comes from clap (unknown command or option) and from the shell-glob refusal in `clap_error_exit`. `slacker-gui` and scripts may depend on these: **they do not change**.
+**Exit codes** (`enum Outcome`): `0` Ok, `20` NothingFound, `50` SelfUpgrade (slacker upgraded itself; running the command again is optional, not mandatory), `100` Pending (check-updates found updates), `1` error. `2` comes from clap (unknown command or option) and from the shell-glob refusal in `clap_error_exit`. `slacker-gui` and scripts may depend on these: **they do not change**.
 
 Global flags (all commands): `--config-dir`, `-y/--yes`, `--dry-run`, `--no-deps`.
 

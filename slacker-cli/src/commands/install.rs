@@ -1189,7 +1189,7 @@ pub(crate) fn cmd_upgrade_all(cli: &Cli, cfg: &Config) -> Result<Outcome, String
         banner::show();
     }
     if self_upgrade {
-        println!("slacker upgraded itself; please re-run.");
+        println!("slacker upgraded itself; running the command again is optional, not mandatory.");
         return Ok(Outcome::SelfUpgrade);
     }
     Ok(Outcome::Ok)

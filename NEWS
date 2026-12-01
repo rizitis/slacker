@@ -39,6 +39,7 @@ is released.
 - Update: slacker-gui
     - credit @conraid, @danix, @n4t3r and @gegechris99 as collaborators
 - Update: slacker-cli
+    - upgrade-all, slacker-gui: after slacker upgrades itself, running the command again is optional, not mandatory
     - check-updates: with updates pending, the closing line goes to stderr, as
       with slackpkg, so the Slackware root crontab mails it
     - Lock file taken with `std File::try_lock;` a real lock error is now reported as such

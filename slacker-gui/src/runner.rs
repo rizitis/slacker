@@ -63,7 +63,7 @@ pub fn describe(status: &Status, privilege: Privilege) -> String {
     match (status, privilege) {
         (Status::Exited(0), _) => "Finished".to_string(),
         (Status::Exited(20), _) => "Nothing found".to_string(),
-        (Status::Exited(50), _) => "slacker upgraded itself; run the same action again".to_string(),
+        (Status::Exited(50), _) => "slacker upgraded itself; running the action again is optional, not mandatory".to_string(),
         (Status::Exited(100), _) => "Updates are pending".to_string(),
         (Status::Exited(126), Privilege::Root) => {
             "Authentication was dismissed; nothing was run".to_string()
