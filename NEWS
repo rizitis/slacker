@@ -1,3 +1,41 @@
+Version Beta 0.14.4
+=====
+
+slacker is now a complete package manager for Slackware-current.
+
+-   One command tells you the state of your system.
+-   One command brings it up to date, from every repository you trust,
+    in the order you set.
+-   When something goes wrong, slacker tells you what and how to fix it.
+
+What it brings together:
+
+  * repository priorities, pins and freezes; nothing moves to another
+    source unless you say so
+  * dependencies read from the repositories' own metadata
+  * GPG keys pinned on first contact and checked on every update;
+    md5, sha256 and sha512 checksums for lists and packages
+  * a repository that serves tampered metadata is frozen, never used
+  * status: mirror, repos, keys, package records, .new files, kernels
+    and DKMS modules, in one view
+  * fix-upgrade repairs what an interrupted upgradepkg left behind
+  * revert-pkg goes back to an earlier build
+  * check-restart, a disk space check, and config files that are never
+    overwritten behind your back
+  * slacker-gui for those who prefer a window
+  * slacker-flatpak (testing) for Flatpak applications, run as the
+    user, never as root
+
+All of it on top of pkgtools, as Slackware has always worked.
+slacker keeps no database of its own: your system is the truth.
+
+=====================================================================
+From here on the work is finding and fixing bugs. New features will
+come **only** when there is a real need. The one known open item is
+upgrade-dist, which will get a thorough review after Slackware 16.0
+is released.
+=====================================================================
+
 - Update: slacker-gui
     - credit @conraid, @danix, @n4t3r and @gegechris99 as collaborators
 - Update: slacker-cli

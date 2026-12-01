@@ -27,6 +27,11 @@ So, before asking anything about slacker:
 Then ask it to read `slacker-cli/ARCHITECTURE.md` first. It says what lives
 where, which rules must not change, and what was already rejected and why.
 
+Work on the `developing` branch: it is the current code. slacker targets the
+Slackware development branch (-current); Slackware 15.0 is not supported, so do
+not spend effort on it. The Rust versions are in the `rust-version` of each
+`Cargo.toml` (1.89 for slacker-cli, 1.92 for slacker-gui and slacker-flatpak).
+
 ## 2. Tell it how to work
 
 Put these in the Project instructions (claude.ai) or in a `CLAUDE.md` at the
@@ -42,11 +47,18 @@ the wording; keep the meaning.
 - Every change lists all behaviour changes, especially the ones I did not ask for:
   new settings, messages, files, limits, exit codes.
 - Test every real change in a sandbox (a fake root with the real pkgtools, local
-  file:// repositories) and look for side effects in other commands, slacker-gui
-  and scripts. Say what was tested and what was not.
-- After any change: cargo build --release --locked with no warnings,
-  cargo test --release --locked, contrib/check-completion-drift.sh,
-  contrib/gen-completions.py --check, contrib/check-yes-noninteractive.sh.
+  file:// repositories) and look for side effects in other commands, slacker-gui,
+  slacker-flatpak and scripts. Say what was tested and what was not.
+- A change to code that several commands share must say which commands it
+  reaches, upgrade-dist above all.
+- A security check is tested with an attack (a tampered package, a bad or
+  missing signature, a changed key), not only with the normal case.
+- After any change, from slacker-cli/: cargo build --release --locked with no
+  warnings, cargo test --release --locked,
+  sh contrib/check-completion-drift.sh target/release/slacker,
+  python3 contrib/gen-completions.py --check,
+  bash contrib/check-yes-noninteractive.sh target/release/slacker.
+  A change in slacker-gui or slacker-flatpak: build and test there too.
 - Do not touch upgrade-dist, versions, NEWS or packaging. Do not add or update
   dependencies unless asked.
 - Do not commit or push. Never open, update or comment on pull requests or issues.
@@ -70,6 +82,14 @@ the wording; keep the meaning.
 5. **Test like a user.** Build the binary and run the real command in a sandbox,
    including the cases where nothing should happen. A passing `cargo test` is not
    enough.
+
+   The checks above must run on the binary you just built. Called without an
+   argument, `check-completion-drift.sh` checks the `slacker` on your PATH, which
+   is the installed one, not yours. `check-yes-noninteractive.sh` is not
+   executable; run it with `bash`. The scripts expect to be run from
+   `slacker-cli/`. The GPG tests in `cargo test` use the real `gpg` (skipped if it
+   is missing) and one of them waits about 10 seconds for a key to expire.
+
 6. **Read every line yourself.** You are the author of what you send, not the AI.
 
 ## 4. Mistakes to watch for
@@ -88,6 +108,17 @@ These all happened while developing slacker with AI:
   input is wrong.
 - **Claims about other tools.** What slackpkg, slackpkg+, pkgtools or dkms do must
   come from their source or their output, not from general knowledge.
+- **Claims about slacker's own files.** "This file is used by command X" without
+  the line that reads it. One such claim turned out to be wrong: the file was
+  written but never read.
+- **Shared code changed quietly.** A change made for one command also changed
+  another (upgrade-dist), because they share a function. Nobody was told until
+  later. Ask which commands call what was changed.
+- **Weak security defaults.** A pinned repository whose signed list was missing
+  only got a yellow warning. A sandbox test showed that a tampered package then
+  installed. Now a pinned repository whose list cannot be verified is not used
+  at all. An assistant that proposes "warn and continue" for a security check
+  must be stopped and asked to show the attack test.
 
 ## 5. Pull requests come from people, not assistants
 

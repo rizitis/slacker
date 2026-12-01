@@ -1,6 +1,6 @@
     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓
     ▒ ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ▒
-    ▒          ██╗                ██╗ ░░slacker v0.14.3░░░ ▒
+    ▒          ██╗                ██╗ ░░slacker v0.14.4░░░ ▒
     ▒   ██████╗██║  █████╗ ██████╗██║ ██╗██████╗██╗████╗   ▒
     ▒   ██╔═══╝██║  ╚═══██╗██╔═══╝██║██╔╝██╔═██║████╔══╝   ▒
     ▒   ██████╗██║  ██████║██║    ████╔╝ ██████║██╔═╝      ▒
@@ -11,7 +11,7 @@
     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓
 
 ████ LOADING PACKAGE INFO ██████████████████████████████████████████████
-[0x01] PACKAGE   : slacker v0.14.3_beta.7  [OK]
+[0x01] PACKAGE   : slacker v0.14.4_beta.7  [OK]
 [0x02] TYPE      : APPLICATION (cli + gui + flatpak gui)  [OK]
 [0x03] SIZE      : 2.8 MiB  [OK]
 [0x04] DATE      : 2026-11-14  [OK]
@@ -47,7 +47,7 @@
 [SRC] helpers ..........config | pkgdb | repo | gpg | download | system
 [SRC] helpers ..........dist | mirrors | history | revert | stockdb | ui
 [SRC] helpers ..........manifest | space | stale | credentials | pkg
-[SRC] helpers ..........newconfig | template | changelog | banner
+[SRC] helpers ..........newconfig | template | changelog | banner | banner2
 [DOC] ARCHITECTURE.md ..where everything lives, and what never changes
 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
