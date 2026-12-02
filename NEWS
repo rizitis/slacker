@@ -1,3 +1,11 @@
+- Update: slacker-cli
+    - Fix: info --rdeps said only "other build", which read as "not installed
+      from a known repo"; it now names the installed build and where it came
+      from, as info --tree does. #30
+- Update slacker-gui, slacker-flatpak:
+    - pin-project-lite 0.2.18 (yanked) -> 0.2.19
+---
+
 Version Beta 0.14.4
 =====
 
