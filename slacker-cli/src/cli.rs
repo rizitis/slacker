@@ -61,9 +61,15 @@ pub(crate) enum Cmd {
     ///
     /// `--force` fetches every repo again, the ones that look up to date too
     /// (frozen repos stay skipped); everything else is as in a normal update.
+    ///
+    /// `update REPO...` (`lngn` or `@lngn`) checks and refreshes only the repos
+    /// named, without asking which; a name that is no active repo cancels the
+    /// command. Without names every repo is checked and you choose.
     Update {
-        /// `gpg`: import the repos' GPG keys instead.
-        mode: Option<String>,
+        /// Repos to refresh (`lngn` or `@lngn`); none means every repo.
+        /// `gpg` alone: import the repos' GPG keys instead.
+        #[arg(value_name = "REPO|gpg")]
+        names: Vec<String>,
         /// Fetch every repo again, even those that look up to date.
         #[arg(long)]
         force: bool,

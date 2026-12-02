@@ -110,7 +110,7 @@ _slacker_dispatch() {
     case $sub in
         info|reinstall|remove|revert-pkg|history|unpin)
             COMPREPLY=($(compgen -W "$(_slacker_installed_names)" -- "$cur")) ;;
-        install-new|clean-cache|show-changelog|del-repo|pri-repo|vet-repo|trust-repo|distrust-repo)
+        update|install-new|clean-cache|show-changelog|del-repo|pri-repo|vet-repo|trust-repo|distrust-repo)
             COMPREPLY=($(compgen -W "$(_slacker_repo_names "$config")" -- "$cur")) ;;
         install-template|remove-template|delete-template)
             COMPREPLY=($(compgen -W "$(_slacker_template_names "$config")" -- "$cur")) ;;

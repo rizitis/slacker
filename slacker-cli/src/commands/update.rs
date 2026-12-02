@@ -65,9 +65,49 @@ fn refresh_stock_db(cfg: &Config) {
     }
 }
 
-pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>, force: bool) -> Result<Outcome, String> {
+pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, names: &[String], force: bool) -> Result<Outcome, String> {
+    let mode = if names.len() == 1 && names[0] == "gpg" { Some("gpg") } else { None };
+    if mode.is_none() && names.iter().any(|n| n == "gpg") {
+        return Err("`update gpg` takes no repo names: run `slacker update gpg` on its own".into());
+    }
+    // `update REPO...`: only the repos named (`lngn` or `@lngn`). Every name
+    // must be an active repo, or nothing is done (as with packages).
+    let named: Option<Vec<String>> = if mode.is_none() && !names.is_empty() {
+        let mut want: Vec<String> = Vec::new();
+        for n in names {
+            let n = n.strip_prefix('@').unwrap_or(n);
+            if cfg.repo_by_name(n).is_none() {
+                let all: Vec<&str> = cfg.repos.iter().map(|r| r.name.as_str()).collect();
+                let mut msg = format!("no active repo named '{n}'; nothing was updated");
+                match crate::closest(n, all.iter().copied()) {
+                    Some(s) => msg.push_str(&format!(" — did you mean '{s}'?")),
+                    None if all.is_empty() => msg.push_str("\n  there are no active repos."),
+                    None => msg.push_str(&format!("\n  active repos: {}", all.join(", "))),
+                }
+                return Err(msg);
+            }
+            if !want.iter().any(|w| w == n) {
+                want.push(n.to_string());
+            }
+        }
+        Some(want)
+    } else {
+        None
+    };
     if mode == Some("gpg") && force {
         return Err("--force is for `slacker update`; `update gpg` always fetches every key".into());
+    }
+    if mode == Some("gpg") && cli.dry_run {
+        // Importing a key writes the keyring and the pins: nothing of that here.
+        for r in cfg.repos_by_priority() {
+            if repo::is_quarantined(&cfg.state_dir, &r.name) {
+                println!("{}", ui::dim(&format!("Skipping '{}' (quarantined).", r.name)));
+            } else {
+                println!("Would import the GPG key for '{}'.", r.name);
+            }
+        }
+        println!("{}", ui::dim("(dry-run: nothing fetched, nothing changed)"));
+        return Ok(Outcome::Ok);
     }
     if mode == Some("gpg") {
         let mut newly = 0;
@@ -103,14 +143,18 @@ pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>, force: boo
 
     // ---- check phase: see which repos actually changed, without touching the
     // cache (so unchanged repos keep their metadata, including the MANIFEST). ----
-    let all_repos = cfg.repos_by_priority();
+    let all_repos: Vec<&config::Repo> = cfg
+        .repos_by_priority()
+        .into_iter()
+        .filter(|r| named.as_ref().is_none_or(|n| n.contains(&r.name)))
+        .collect();
 
     // Grandfather: a repo that already has cached metadata was accepted before
     // this run (or by a prior slacker), so treat it as trusted. This keeps
     // existing working repos from being re-vetted or frozen by a transient
     // network failure on the first update; only genuinely new/unreachable repos
     // get vetted below.
-    for r in &all_repos {
+    for r in all_repos.iter().filter(|_| !cli.dry_run) {
         if !repo::is_quarantined(&cfg.state_dir, &r.name)
             && !repo::is_trusted(&cfg.state_dir, &r.name)
             && repo::meta_path(r, &cfg.cache_dir, repo::PACKAGES_TXT).exists()
@@ -142,6 +186,9 @@ pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>, force: boo
         .into_iter()
         .filter(|r| !repo::is_hard_quarantined(&cfg.state_dir, &r.name))
         .collect();
+    if named.is_some() && repos.is_empty() {
+        return Err("nothing was updated: every repo named is frozen (see above)".into());
+    }
     println!("Checking repositories for updates ...");
     let statuses: Vec<changelog::UpdateStatus> = repos
         .iter()
@@ -196,6 +243,16 @@ pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>, force: boo
         );
     }
 
+    if cli.dry_run {
+        // The table above only read the repos; fetching would change the cache.
+        if needing.is_empty() {
+            println!("\n{}", ui::green("All up-to-date — no news is good news."));
+        } else {
+            println!("\n{} repo(s) would be updated.", needing.len());
+        }
+        println!("{}", ui::dim("(dry-run: nothing fetched, nothing changed)"));
+        return Ok(Outcome::Ok);
+    }
     if needing.is_empty() {
         println!("\n{}", ui::green("All up-to-date — no news is good news."));
         fill_missing_manifests(cfg, &repos, &[]);
@@ -215,7 +272,10 @@ pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>, force: boo
     // below blocks forever in an interactive container where every repo is
     // fresh, and only *accidentally* proceeds when stdin is closed (CI EOF).
     let trimmed_owned: String;
-    let trimmed: &str = if cli.yes {
+    let trimmed: &str = if named.is_some() {
+        // The repos were named on the command line: that is the choice.
+        ""
+    } else if cli.yes {
         println!(
             "\n{}",
             ui::dim(&format!("--yes: updating all {} repo(s).", needing.len()))

@@ -84,6 +84,9 @@ _slacker() {
     fi
 
     case $sub in
+        (update)
+            compadd ${(f)"$(_slacker_repo_names $cfg)"}
+            ;;
         (info)
             compadd ${(f)"$(_slacker_installed_names)"}
             ;;

@@ -1,7 +1,15 @@
 - Update: slacker-cli
+    - Fix: --dry-run was ignored by update and update gpg, which fetched metadata
+      and pinned keys for real; now they only show what they would do
+      - thanks to @claude
+    - Fix: `update NAME` ignored NAME and checked every repo; `update REPO...`
+      (`lngn` or `@lngn`) now refreshes only the repos named, without asking
+      - thanks to gcosbug
     - Fix: info --rdeps said only "other build", which read as "not installed
       from a known repo"; it now names the installed build and where it came
-      from, as info --tree does. #30
+      from, as info --tree does.
+      - thanks to @gegechris99  #30
+    - Update mirrors: Add FINLAND mirror
 - Update slacker-gui, slacker-flatpak:
     - pin-project-lite 0.2.18 (yanked) -> 0.2.19
 ---
