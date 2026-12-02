@@ -24,6 +24,8 @@ pub struct AvailPkg {
     pub md5: Option<String>,
     /// SHA-256 from CHECKSUMS.sha256, if the repo ships one. None otherwise.
     pub sha: Option<String>,
+    /// SHA-512 from CHECKSUMS.sha512, if the repo ships one. None otherwise.
+    pub sha512: Option<String>,
     /// Dependency package names declared in PACKAGES.TXT via `PACKAGE REQUIRED:`
     /// (slapt-get / SlackBuilds-style repos). Empty for vanilla Slackware trees,
     /// which carry no auto-dependency metadata. Used as a fallback when a repo
@@ -66,6 +68,12 @@ pub const CHECKSUMS_ASC: &str = "CHECKSUMS.md5.asc";
 /// Optional SHA-256 checksums file. No mainstream Slackware repo ships this
 /// yet; support is here so that if one does, slacker uses it automatically.
 pub const CHECKSUMS_SHA: &str = "CHECKSUMS.sha256";
+/// Optional SHA-512 checksums file and its signature, for the day a repo (the
+/// official tree included) ships them, next to CHECKSUMS.md5 or instead of it.
+/// The names follow CHECKSUMS.md5(.asc). Fetched as CHECKSUMS.sha256 is; the
+/// signature only when the list is there.
+pub const CHECKSUMS_SHA512: &str = "CHECKSUMS.sha512";
+pub const CHECKSUMS_SHA512_ASC: &str = "CHECKSUMS.sha512.asc";
 /// Remote (compressed) manifest filename.
 pub const MANIFEST_BZ2: &str = "MANIFEST.bz2";
 /// Local, decompressed, possibly-concatenated manifest used by file-search.
@@ -91,6 +99,21 @@ pub fn update_repo(
     check_consistency: bool,
     accept_older: &mut dyn FnMut(&str, &str) -> bool,
 ) -> Result<(), String> {
+    update_repo_with(repo, cache_root, fetch_changelog, check_consistency, accept_older, true)
+}
+
+/// `update_repo`, saying whether to fetch CHECKSUMS.sha512. Without it any
+/// cached CHECKSUMS.sha512 is dropped, so a list from an earlier update is
+/// never used next to metadata fetched without it (upgrade-dist, which is left
+/// as it was until it is reviewed on its own).
+pub fn update_repo_with(
+    repo: &Repo,
+    cache_root: &Path,
+    fetch_changelog: bool,
+    check_consistency: bool,
+    accept_older: &mut dyn FnMut(&str, &str) -> bool,
+    want_sha512: bool,
+) -> Result<(), String> {
     use std::io::Write;
     let dir = repo.cache_subdir(cache_root);
     std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
@@ -106,7 +129,10 @@ pub fn update_repo(
         print!("  {fname} ... ");
         std::io::stdout().flush().ok();
         let url = repo.join_url(fname);
-        let bytes = download::get_bytes(&url).map_err(|e| format!("fetch {url}: {e}"))?;
+        let bytes = download::get_bytes(&url).map_err(|e| {
+            println!("failed");
+            format!("fetch {url}: {e}")
+        })?;
         println!("ok");
         bytes
     };
@@ -116,11 +142,14 @@ pub fn update_repo(
     // present, install/download will refuse later with a clear message, rather
     // than update failing here.
     let mut meta = vec![CHECKSUMS, CHECKSUMS_ASC, CHECKSUMS_SHA];
+    if want_sha512 {
+        meta.push(CHECKSUMS_SHA512);
+    }
     if fetch_changelog {
         meta.push(CHANGELOG);
     }
-    let mut fetched: Vec<(&str, Option<Vec<u8>>)> = Vec::with_capacity(meta.len());
-    for fname in meta {
+    let mut fetched: Vec<(&str, Option<Vec<u8>>)> = Vec::with_capacity(meta.len() + 1);
+    let fetch_one = |fname: &'static str, fetched: &mut Vec<(&str, Option<Vec<u8>>)>| {
         print!("  {fname} ... ");
         std::io::stdout().flush().ok();
         let url = repo.join_url(fname);
@@ -134,6 +163,21 @@ pub fn update_repo(
                 fetched.push((fname, None));
             }
         }
+    };
+    for fname in meta {
+        fetch_one(fname, &mut fetched);
+        // The signature of CHECKSUMS.sha512 only when the list is there.
+        if fname == CHECKSUMS_SHA512 {
+            if fetched.last().is_some_and(|(_, b)| b.is_some()) {
+                fetch_one(CHECKSUMS_SHA512_ASC, &mut fetched);
+            } else {
+                fetched.push((CHECKSUMS_SHA512_ASC, None));
+            }
+        }
+    }
+    if !want_sha512 {
+        fetched.push((CHECKSUMS_SHA512, None));
+        fetched.push((CHECKSUMS_SHA512_ASC, None));
     }
 
     if check_consistency {
@@ -145,6 +189,16 @@ pub fn update_repo(
         if let Some(ck) = checksums {
             if let Consistency::Mismatch { listed, actual } = packages_consistency(&packages, &ck) {
                 return Err(mismatch_message(&listed, &actual));
+            }
+        }
+        let sha512_list = fetched
+            .iter()
+            .find(|(f, _)| *f == CHECKSUMS_SHA512)
+            .and_then(|(_, b)| b.as_ref())
+            .map(|b| String::from_utf8_lossy(b).into_owned());
+        if let Some(ck) = sha512_list {
+            if let Consistency::Mismatch { listed, actual } = packages_consistency_sha512(&packages, &ck) {
+                return Err(mismatch_message_sha512(&listed, &actual));
             }
         }
     }
@@ -223,13 +277,35 @@ pub fn packages_consistency(packages: &[u8], checksums: &str) -> Consistency {
     }
 }
 
-/// The same check on what is in the cache. None when either file is missing
-/// (nothing cached yet, or the repo ships no CHECKSUMS.md5).
+/// The same check against the SHA-512 CHECKSUMS.sha512 lists for the list.
+pub fn packages_consistency_sha512(packages: &[u8], checksums: &str) -> Consistency {
+    let Some(listed) = listed_hash(checksums, "PACKAGES.TXT", 128) else {
+        return Consistency::NotListed;
+    };
+    match download::sha512_bytes(packages) {
+        Ok(actual) if actual == listed => Consistency::Match,
+        Ok(actual) => Consistency::Mismatch { listed, actual },
+        // sha512sum could not run: a mismatch, never a pass.
+        Err(e) => Consistency::Mismatch { listed, actual: e },
+    }
+}
+
+/// The same check on what is in the cache. None when the list or both
+/// checksum files are missing (nothing cached yet, or the repo ships neither
+/// CHECKSUMS.md5 nor CHECKSUMS.sha512). With both, a mismatch in either counts.
 pub fn cached_consistency(repo: &Repo, cache_root: &Path) -> Option<Consistency> {
     let dir = repo.cache_subdir(cache_root);
     let packages = std::fs::read(dir.join(PACKAGES_TXT)).ok()?;
-    let checksums = read_text_lossy(&dir.join(CHECKSUMS)).ok()?;
-    Some(packages_consistency(&packages, &checksums))
+    let md5 = read_text_lossy(&dir.join(CHECKSUMS)).ok().map(|ck| packages_consistency(&packages, &ck));
+    let sha512 = read_text_lossy(&dir.join(CHECKSUMS_SHA512))
+        .ok()
+        .map(|ck| packages_consistency_sha512(&packages, &ck));
+    match (md5, sha512) {
+        (Some(m @ Consistency::Mismatch { .. }), _) | (_, Some(m @ Consistency::Mismatch { .. })) => Some(m),
+        (Some(Consistency::Match), _) | (_, Some(Consistency::Match)) => Some(Consistency::Match),
+        (Some(c), _) | (None, Some(c)) => Some(c),
+        (None, None) => None,
+    }
 }
 
 /// How [`mismatch_message`] starts, so a caller can tell this failure from an
@@ -290,6 +366,16 @@ fn list_went_back(new: &[u8], cached: &Path) -> Option<(String, String)> {
 }
 
 pub const MISMATCH_PREFIX: &str = "PACKAGES.TXT does not match the md5 in CHECKSUMS.md5";
+
+pub const MISMATCH_SHA512_PREFIX: &str = "PACKAGES.TXT does not match the sha512 in CHECKSUMS.sha512";
+
+pub fn mismatch_message_sha512(listed: &str, actual: &str) -> String {
+    format!(
+        "{MISMATCH_SHA512_PREFIX} (listed {listed}, got {actual}): \
+         the mirror is serving files from different moments (mid-sync, or a stale cached copy). \
+         Nothing was changed; try again later or use another mirror"
+    )
+}
 
 pub fn mismatch_message(listed: &str, actual: &str) -> String {
     format!(
@@ -354,6 +440,21 @@ pub enum ManifestRefresh {
 pub const MANIFEST_MD5: &str = "MANIFEST.bz2.md5";
 
 /// The md5 a CHECKSUMS.md5 lists for `rel` (`./rel` or `rel`), if any.
+/// The hash of `hexlen` hex characters a checksums file lists for `rel`
+/// (with or without the leading `./`).
+pub fn listed_hash(checksums: &str, rel: &str, hexlen: usize) -> Option<String> {
+    checksums.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        let (hash, path) = (parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        let ours = path.strip_prefix("./").unwrap_or(path) == rel;
+        (ours && hash.len() == hexlen && hash.bytes().all(|c| c.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
+    })
+}
+
 pub fn listed_md5(checksums: &str, rel: &str) -> Option<String> {
     checksums.lines().find_map(|line| {
         let mut parts = line.split_whitespace();
@@ -392,6 +493,7 @@ pub fn refresh_manifest(repo: &Repo, cache_root: &Path, check: bool) -> Manifest
         let _ = std::fs::remove_file(&md5_file);
     };
     let checksums = read_text_lossy(&dir.join(CHECKSUMS)).unwrap_or_default();
+    let checksums512 = read_text_lossy(&dir.join(CHECKSUMS_SHA512)).unwrap_or_default();
 
     let mut candidates: Vec<String> = vec![String::new()]; // "" == repo root
     if repo.official {
@@ -429,6 +531,13 @@ pub fn refresh_manifest(repo: &Repo, cache_root: &Path, check: bool) -> Manifest
         if check {
             if let Some(listed) = listed_md5(&checksums, &rel) {
                 if listed != actual {
+                    mismatch = true;
+                    let _ = std::fs::remove_file(&tmp_bz2);
+                    continue;
+                }
+            } else if let Some(listed) = listed_hash(&checksums512, &rel, 128) {
+                // No md5 for it: check it against CHECKSUMS.sha512 instead.
+                if download::sha512_file(&tmp_bz2).ok().as_deref() != Some(listed.as_str()) {
                     mismatch = true;
                     let _ = std::fs::remove_file(&tmp_bz2);
                     continue;
@@ -534,7 +643,11 @@ pub(crate) fn read_text_lossy(path: &std::path::Path) -> std::io::Result<String>
 pub fn load_repo(repo: &Repo, cache_root: &Path, arch: &str) -> Result<Vec<AvailPkg>, String> {
     let dir = repo.cache_subdir(cache_root);
     let pkg_text = read_text_lossy(&dir.join(PACKAGES_TXT)).map_err(|e| {
-        format!("missing metadata for repo '{}' ({e}); run `slacker update` first", repo.name)
+        format!(
+            "missing metadata for repo '{}' ({e}); run `slacker update` first \
+             (if it was run, its output says why the list of '{}' was not accepted)",
+            repo.name, repo.name
+        )
     })?;
 
     let md5_map = match read_text_lossy(&dir.join(CHECKSUMS)) {
@@ -547,6 +660,10 @@ pub fn load_repo(repo: &Repo, cache_root: &Path, arch: &str) -> Result<Vec<Avail
         Ok(s) => parse_checksums_len(&s, 64),
         Err(_) => HashMap::new(),
     };
+    let sha512_map = match read_text_lossy(&dir.join(CHECKSUMS_SHA512)) {
+        Ok(s) => parse_checksums_len(&s, 128),
+        Err(_) => HashMap::new(),
+    };
 
     let mut out = parse_packages_txt(&pkg_text, &repo.name);
     out.retain(|p| arch_compatible(&p.id.arch, arch));
@@ -556,6 +673,9 @@ pub fn load_repo(repo: &Repo, cache_root: &Path, arch: &str) -> Result<Vec<Avail
         }
         if let Some(s) = sha_map.get(&p.filename) {
             p.sha = Some(s.clone());
+        }
+        if let Some(s) = sha512_map.get(&p.filename) {
+            p.sha512 = Some(s.clone());
         }
     }
     Ok(out)
@@ -597,7 +717,7 @@ pub fn meta_path(repo: &Repo, cache_root: &Path, fname: &str) -> PathBuf {
 /// verification). PACKAGES.TXT goes too, so the repo's packages fall out of the
 /// database entirely rather than risk being installed unverified.
 pub fn invalidate_metadata(repo: &Repo, cache_root: &Path) {
-    for f in [PACKAGES_TXT, CHECKSUMS, CHECKSUMS_ASC, CHECKSUMS_SHA, MANIFEST, MANIFEST_MD5] {
+    for f in [PACKAGES_TXT, CHECKSUMS, CHECKSUMS_ASC, CHECKSUMS_SHA, CHECKSUMS_SHA512, CHECKSUMS_SHA512_ASC, MANIFEST, MANIFEST_MD5] {
         let _ = std::fs::remove_file(meta_path(repo, cache_root, f));
     }
 }
@@ -760,6 +880,7 @@ fn parse_packages_txt(text: &str, repo_name: &str) -> Vec<AvailPkg> {
                     description: desc.trim_end().to_string(),
                     md5: None,
                     sha: None,
+                    sha512: None,
                     required: required.to_vec(),
                     conflicts: conflicts.to_vec(),
                     suggests: suggests.trim().to_string(),
@@ -841,6 +962,11 @@ fn parse_checksums(text: &str) -> HashMap<String, String> {
 /// header on every request). Used by `check-updates`.
 pub fn checksums_equal(a: &str, b: &str) -> bool {
     parse_checksums(a) == parse_checksums(b)
+}
+
+/// The same for two CHECKSUMS.sha512 bodies.
+pub fn checksums_equal_sha512(a: &str, b: &str) -> bool {
+    parse_checksums_len(a, 128) == parse_checksums_len(b, 128)
 }
 
 /// Parse a CHECKSUMS-style file mapping filename -> hash, keeping only entries
@@ -960,6 +1086,7 @@ bar: bar (another thing)
             credentials: None,
             insecure: false,
             dep: false,
+            key: Vec::new(),
         }
     }
 
@@ -1017,6 +1144,58 @@ MD5 message digest                Filename
         assert_eq!(cached_consistency(&r, &root), Some(Consistency::Match));
         std::fs::write(dir.join(PACKAGES_TXT), b"old list\n").unwrap();
         assert!(matches!(cached_consistency(&r, &root), Some(Consistency::Mismatch { .. })));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_sha512_list_checks_packages_txt_too() {
+        let root = std::env::temp_dir().join(format!("slacker_sha512_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let r = test_repo("slackware");
+        let dir = r.cache_subdir(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = b"current list\n";
+        let h = crate::download::sha512_bytes(good).unwrap();
+        let ck = format!("{h}  ./PACKAGES.TXT\n{h}  ./a/foo-1-x86_64-1.txz\n");
+        assert_eq!(listed_hash(&ck, "PACKAGES.TXT", 128).as_deref(), Some(h.as_str()));
+        assert_eq!(listed_hash(&ck, "PACKAGES.TXT", 32), None, "an md5-length look-up ignores it");
+        assert_eq!(packages_consistency_sha512(good, &ck), Consistency::Match);
+        assert!(matches!(packages_consistency_sha512(b"old list\n", &ck), Consistency::Mismatch { .. }));
+        // Only CHECKSUMS.sha512 in the cache: it alone decides.
+        std::fs::write(dir.join(PACKAGES_TXT), good).unwrap();
+        std::fs::write(dir.join(CHECKSUMS_SHA512), &ck).unwrap();
+        assert_eq!(cached_consistency(&r, &root), Some(Consistency::Match));
+        std::fs::write(dir.join(PACKAGES_TXT), b"old list\n").unwrap();
+        assert!(matches!(cached_consistency(&r, &root), Some(Consistency::Mismatch { .. })));
+        // Both lists: a mismatch in either counts, even when md5 matches.
+        let old = b"old list\n";
+        std::fs::write(dir.join(CHECKSUMS), format!("{:x}  ./PACKAGES.TXT\n", <md5::Md5 as md5::Digest>::digest(old))).unwrap();
+        assert!(matches!(cached_consistency(&r, &root), Some(Consistency::Mismatch { .. })));
+        // The per-package map takes 128-character hashes only.
+        assert_eq!(parse_checksums_len(&ck, 128).get("foo-1-x86_64-1.txz"), Some(&h));
+        assert!(parse_checksums(&ck).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn without_sha512_a_cached_sha512_list_is_dropped() {
+        // upgrade-dist refreshes without CHECKSUMS.sha512: one left by an
+        // earlier update must not be used next to the new lists.
+        let root = std::env::temp_dir().join(format!("slacker_sha512_drop_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let srv = root.join("srv");
+        std::fs::create_dir_all(&srv).unwrap();
+        let list = b"PACKAGES.TXT;  Mon Nov 30 18:00:00 UTC 2026\n";
+        std::fs::write(srv.join(PACKAGES_TXT), list).unwrap();
+        let h = crate::download::sha512_bytes(list).unwrap();
+        std::fs::write(srv.join(CHECKSUMS_SHA512), format!("{h}  ./PACKAGES.TXT\n")).unwrap();
+        let mut r = test_repo("t");
+        r.url = format!("file://{}", srv.display());
+        let cache = root.join("cache");
+        update_repo_with(&r, &cache, false, true, &mut |_, _| true, true).unwrap();
+        assert!(meta_path(&r, &cache, CHECKSUMS_SHA512).exists(), "fetched by update");
+        update_repo_with(&r, &cache, false, true, &mut |_, _| true, false).unwrap();
+        assert!(!meta_path(&r, &cache, CHECKSUMS_SHA512).exists(), "dropped without it");
         let _ = std::fs::remove_dir_all(&root);
     }
 

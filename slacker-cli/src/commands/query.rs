@@ -342,8 +342,255 @@ pub(crate) fn cmd_file_search(cfg: &Config, filename: &str) -> Result<Outcome, S
     Ok(Outcome::Ok)
 }
 
-pub(crate) fn cmd_info(cfg: &Config, name: &str) -> Result<Outcome, String> {
+/// One line of an `info --tree` table.
+struct TreeRow {
+    dep: String,
+    status: &'static str,
+    build: String,
+    from: String,
+    needed_by: String,
+}
+
+/// Every dependency of `root`, all levels down, read as the resolver reads it:
+/// each package's `.dep` (else `PACKAGE REQUIRED`) from its repo, and each
+/// dependency taken from the repo of the package that needs it. Each name once,
+/// right after the package that first needs it. Read only.
+fn dep_tree(cfg: &Config, db: &PkgDb, installed: &[pkg::PkgId], root: &repo::AvailPkg) -> Vec<TreeRow> {
+    let mut rows = Vec::new();
+    let mut seen: HashSet<String> = HashSet::from([root.id.name.clone()]);
+    tree_walk(cfg, db, installed, root, &mut seen, &mut rows, 0);
+    rows
+}
+
+fn tree_walk(
+    cfg: &Config,
+    db: &PkgDb,
+    installed: &[pkg::PkgId],
+    pkg: &repo::AvailPkg,
+    seen: &mut HashSet<String>,
+    rows: &mut Vec<TreeRow>,
+    depth: usize,
+) {
+    // the same cap as the resolver: a hostile repo cannot recurse forever
+    if depth > crate::MAX_DEP_DEPTH {
+        return;
+    }
+    let Some(repo) = cfg.repo_by_name(&pkg.repo) else { return };
+    for dep in repo::fetch_dep(repo, pkg) {
+        if !seen.insert(dep.clone()) {
+            continue;
+        }
+        let offered = db.resolve(&format!("{}:{dep}", pkg.repo));
+        let inst = system::installed_by_name(installed, &dep);
+        let frozen = offered.is_some_and(|o| o.frozen) || inst.is_some_and(|i| bl_installed(cfg, Some(db), i));
+        let nodep = cfg.nodep_rule(&pkg.id.name, &dep);
+        let built = |id: &pkg::PkgId| format!("{}-{}-{}", id.version, id.arch, id.build);
+        let from_repo = |o: &repo::AvailPkg| format!("{} ({})", o.repo, db.repo_priority(&o.repo));
+        let mut next = None;
+        let is_nodep = nodep.is_some();
+        let (status, build, from) = if let Some(rule) = nodep {
+            ("nodep", offered.map(|o| built(&o.id)).unwrap_or_else(|| "-".into()), rule)
+        } else if frozen {
+            let b = inst.map(built).or_else(|| offered.map(|o| built(&o.id))).unwrap_or_else(|| "-".into());
+            ("frozen", b, "blacklist".to_string())
+        } else {
+            match (inst, offered) {
+                (Some(i), Some(o)) if i.tag() == o.id.tag() => {
+                    next = Some(o);
+                    ("installed", built(i), crate::installed_source(db, &cfg.tag_priorities, i))
+                }
+                (Some(i), Some(o)) => {
+                    next = Some(o);
+                    ("other build", built(i), crate::installed_source(db, &cfg.tag_priorities, i))
+                }
+                (Some(i), None) => ("installed", built(i), crate::installed_source(db, &cfg.tag_priorities, i)),
+                (None, Some(o)) => {
+                    next = Some(o);
+                    ("new", built(&o.id), from_repo(o))
+                }
+                (None, None) => ("not found", "-".into(), format!("not in {}", pkg.repo)),
+            }
+        };
+        // a nodep rule is per package: another package may still pull it in
+        if is_nodep {
+            seen.remove(&dep);
+        }
+        rows.push(TreeRow { dep, status, build, from, needed_by: pkg.id.name.clone() });
+        if let Some(n) = next {
+            tree_walk(cfg, db, installed, n, seen, rows, depth + 1);
+        }
+    }
+}
+
+/// `info --tree`: one table per repo build of the package (the same build
+/// listed twice by a repo is shown once).
+fn print_dep_trees(cfg: &Config, db: &PkgDb, installed: &[pkg::PkgId], candidates: &[&repo::AvailPkg]) {
+    let mut done: HashSet<(String, String)> = HashSet::new();
+    for p in candidates {
+        if !done.insert((p.repo.clone(), p.id.tag())) {
+            continue;
+        }
+        println!(
+            "\n{} {}{}",
+            ui::cyan(&format!("[{}]", p.repo)),
+            ui::white(&p.id.name),
+            ui::dim(&format!("-{}-{}-{}", p.id.version, p.id.arch, p.id.build))
+        );
+        let rows = dep_tree(cfg, db, installed, p);
+        if rows.is_empty() {
+            println!("  {}", ui::dim("no dependencies declared"));
+            continue;
+        }
+        let heads = ["Dependency", "Status", "Build", "From", "Needed by"];
+        let mut w = heads.map(str::len);
+        for r in &rows {
+            for (i, c) in [r.dep.len(), r.status.len(), r.build.len(), r.from.len()].into_iter().enumerate() {
+                w[i] = w[i].max(c);
+            }
+        }
+        println!(
+            "  {}  {}  {}  {}  {}",
+            ui::blue(&format!("{:<1$}", heads[0], w[0])),
+            ui::blue(&format!("{:<1$}", heads[1], w[1])),
+            ui::blue(&format!("{:<1$}", heads[2], w[2])),
+            ui::blue(&format!("{:<1$}", heads[3], w[3])),
+            ui::blue(heads[4]),
+        );
+        println!("  {}", ui::dim(&"-".repeat(w[0] + w[1] + w[2] + w[3] + 8 + heads[4].len())));
+        for r in &rows {
+            let st = format!("{:<1$}", r.status, w[1]);
+            let st = match r.status {
+                "installed" => ui::green(&st),
+                "new" => ui::cyan(&st),
+                "other build" => ui::yellow(&st),
+                "not found" => ui::red(&st),
+                _ => ui::purple(&st),
+            };
+            println!(
+                "  {}  {}  {}  {}  {}",
+                ui::white(&format!("{:<1$}", r.dep, w[0])),
+                st,
+                ui::dim(&format!("{:<1$}", r.build, w[2])),
+                ui::dim(&format!("{:<1$}", r.from, w[3])),
+                ui::dim(&r.needed_by),
+            );
+        }
+    }
+    if !cfg.resolve_deps {
+        println!("\n{}", ui::dim("RESOLVE_DEPS=no: none of these are pulled in by install."));
+    }
+}
+
+/// `info --rdeps`: per repo, the packages whose `PACKAGE REQUIRED:` line in
+/// PACKAGES.TXT names `name`. Only that line is read (no `.dep`, no network),
+/// so the answer is as good as the repo's PACKAGES.TXT; this is said in the
+/// output. Read only.
+fn print_rdeps(cfg: &Config, db: &PkgDb, installed: &[pkg::PkgId], name: &str) -> Outcome {
+    let mut repos: Vec<&crate::config::Repo> = cfg.repos.iter().collect();
+    repos.sort_by(|a, b| db.repo_priority(&b.name).cmp(&db.repo_priority(&a.name)).then(a.name.cmp(&b.name)));
+    let mut found = false;
+    let mut not_read: Vec<String> = Vec::new();
+    for repo in repos {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut rows: Vec<(&repo::AvailPkg, &'static str)> = Vec::new();
+        for p in db.packages_of(&repo.name) {
+            if !p.required.iter().any(|d| d == name) || !seen.insert(p.id.tag()) {
+                continue;
+            }
+            let st = match system::installed_by_name(installed, &p.id.name) {
+                Some(i) if i.tag() == p.id.tag() => "yes",
+                Some(_) => "other build",
+                None => "",
+            };
+            rows.push((p, st));
+        }
+        // A package with a `.dep` (listed in CHECKSUMS.md5) and an empty
+        // PACKAGE REQUIRED: its dependencies are not seen here. Said, not guessed.
+        let unseen = if repo::reads_dep_files(repo) {
+            let sums = std::fs::read_to_string(repo.cache_subdir(&cfg.cache_dir).join("CHECKSUMS.md5")).unwrap_or_default();
+            let deps: HashSet<&str> = sums
+                .lines()
+                .filter_map(|l| l.split_whitespace().nth(1))
+                .filter_map(|f| f.rsplit('/').next())
+                .filter_map(|f| f.strip_suffix(".dep"))
+                .collect();
+            let mut s: HashSet<String> = HashSet::new();
+            for p in db.packages_of(&repo.name) {
+                if p.required.is_empty() && deps.contains(p.id.tag().as_str()) {
+                    s.insert(p.id.tag());
+                }
+            }
+            s.len()
+        } else {
+            0
+        };
+        if unseen > 0 {
+            not_read.push(format!("{} ({unseen} package(s) have only a .dep file)", repo.name));
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        found = true;
+        println!("\n{} {}", ui::cyan(&format!("[{}]", repo.name)), ui::dim(&format!("({})", db.repo_priority(&repo.name))));
+        {
+            rows.sort_by(|a, b| a.0.id.name.cmp(&b.0.id.name));
+            let build = |p: &repo::AvailPkg| format!("{}-{}-{}", p.id.version, p.id.arch, p.id.build);
+            let heads = ["Package", "Build", "Installed"];
+            let mut w = [heads[0].len(), heads[1].len()];
+            for (p, _) in &rows {
+                w[0] = w[0].max(p.id.name.len());
+                w[1] = w[1].max(build(p).len());
+            }
+            println!(
+                "  {}  {}  {}",
+                ui::blue(&format!("{:<1$}", heads[0], w[0])),
+                ui::blue(&format!("{:<1$}", heads[1], w[1])),
+                ui::blue(heads[2])
+            );
+            println!("  {}", ui::dim(&"-".repeat(w[0] + w[1] + 4 + "other build".len())));
+            for (p, st) in &rows {
+                let st = match *st {
+                    "yes" => ui::green("yes"),
+                    "other build" => ui::yellow("other build"),
+                    _ => String::new(),
+                };
+                println!(
+                    "  {}  {}  {}",
+                    ui::white(&format!("{:<1$}", p.id.name, w[0])),
+                    ui::dim(&format!("{:<1$}", build(p), w[1])),
+                    st
+                );
+            }
+        }
+    }
+    if !found {
+        println!("\nNo package lists '{name}' in PACKAGE REQUIRED in any repo.");
+    }
+    println!(
+        "\n{}",
+        ui::dim("Read from each repo's PACKAGES.TXT (PACKAGE REQUIRED) only. A repo that does not")
+    );
+    println!("{}", ui::dim("list its dependencies there correctly gives a wrong answer."));
+    if !not_read.is_empty() {
+        println!("{}", ui::dim(&format!("Not read: {}.", not_read.join(", "))));
+    }
+    if found {
+        Outcome::Ok
+    } else {
+        Outcome::NothingFound
+    }
+}
+
+pub(crate) fn cmd_info(cfg: &Config, name: &str, tree: bool, rdeps: bool) -> Result<Outcome, String> {
     let db = PkgDb::load(cfg)?;
+    if rdeps {
+        if db.is_empty() {
+            println!("No package metadata yet — run `slacker update` first.");
+            return Ok(Outcome::NothingFound);
+        }
+        let installed = system::installed_packages(&cfg.pkg_db_dir)?;
+        return Ok(print_rdeps(cfg, &db, &installed, name));
+    }
     let candidates = db.candidates(name);
     // Read the installed set BEFORE deciding there is nothing to report: a
     // locally built package (an `_SBo` or own build) exists on the system while
@@ -390,8 +637,29 @@ pub(crate) fn cmd_info(cfg: &Config, name: &str) -> Result<Outcome, String> {
         Some(i) => println!("{} {}", ui::blue("Installed:"), ui::green(&i.tag())),
         None => println!("{} {}", ui::blue("Installed:"), ui::dim("(none)")),
     }
+    if tree {
+        print_dep_trees(cfg, &db, &installed, &candidates);
+        return Ok(Outcome::Ok);
+    }
     println!("{}", ui::blue("Available candidates (highest priority first):"));
+    // A repo that lists the same build more than once (the same file in two
+    // directories) is shown once, its other series named on the series line.
+    let mut shown: Vec<(&repo::AvailPkg, Vec<&str>)> = Vec::new();
     for p in candidates {
+        match shown.iter_mut().find(|(q, _)| q.repo == p.repo && q.id == p.id && q.frozen == p.frozen) {
+            Some((q, also)) => {
+                if p.series != q.series && !also.contains(&p.series.as_str()) {
+                    also.push(&p.series);
+                }
+            }
+            None => shown.push((p, Vec::new())),
+        }
+    }
+    for (i, (p, also)) in shown.into_iter().enumerate() {
+        // a blank line between repos, so where one ends is plain to see
+        if i > 0 {
+            println!();
+        }
         let csize = p.size_k.map(|k| format!("{k} K")).unwrap_or_else(|| "?".into());
         let usize_ = p.size_uncompressed_k.map(|k| format!("{k} K")).unwrap_or_else(|| "?".into());
         let md5 = if p.md5.is_some() { "md5 ok" } else { "no md5" };
@@ -410,8 +678,9 @@ pub(crate) fn cmd_info(cfg: &Config, name: &str) -> Result<Outcome, String> {
         println!(
             "        {}",
             ui::dim(&format!(
-                "series: {}   compressed: {csize}   uncompressed: {usize_}   {md5}",
-                p.series
+                "series: {}{}   compressed: {csize}   uncompressed: {usize_}   {md5}",
+                p.series,
+                if also.is_empty() { String::new() } else { format!(" (also listed in: {})", also.join(", ")) }
             ))
         );
         // What this build pulls in, read exactly as the resolver reads it (its

@@ -90,7 +90,7 @@ pub fn page(ctx: &Ctx) -> Page {
         let (summary, repos) = (summary.clone(), repos.clone());
         Rc::new(move |st: &Status, label: &str, lists_changed: bool| {
             if st.code() == Some(50) {
-                ctx.toast(&format!("slacker upgraded itself. Run \u{201c}{label}\u{201d} again."));
+                ctx.toast(&format!("slacker upgraded itself. Running \u{201c}{label}\u{201d} again is optional, not mandatory."));
             }
             if confirm::may_have_changed(st) {
                 ctx.system_changed();

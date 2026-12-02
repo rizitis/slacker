@@ -77,13 +77,21 @@ pub fn check_repo_updates(repo_: &Repo, cache_root: &Path, check_consistency: bo
     // by its package md5 entries so headers/timestamps/ordering don't matter.
     // Every successfully-updated repo caches CHECKSUMS, and `update` refreshes
     // it, so after an update this reliably returns UpToDate.
-    let cached = repo::meta_path(repo_, cache_root, repo::CHECKSUMS);
+    // A repo that ships CHECKSUMS.sha512 but no CHECKSUMS.md5 is compared by
+    // its CHECKSUMS.sha512 the same way.
+    let md5_cached = repo::meta_path(repo_, cache_root, repo::CHECKSUMS);
+    let sha512_cached = repo::meta_path(repo_, cache_root, repo::CHECKSUMS_SHA512);
+    let (list, cached, equal): (&str, _, fn(&str, &str) -> bool) = if md5_cached.exists() || !sha512_cached.exists() {
+        (repo::CHECKSUMS, md5_cached, repo::checksums_equal)
+    } else {
+        (repo::CHECKSUMS_SHA512, sha512_cached, repo::checksums_equal_sha512)
+    };
     let Ok(local) = std::fs::read(&cached) else {
         return UpdateStatus::Unknown; // never updated — nothing to compare
     };
-    match download::get_bytes(&repo_.join_url(repo::CHECKSUMS)) {
+    match download::get_bytes(&repo_.join_url(list)) {
         Ok(remote) => {
-            if repo::checksums_equal(
+            if equal(
                 &String::from_utf8_lossy(&local),
                 &String::from_utf8_lossy(&remote),
             ) {

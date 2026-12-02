@@ -48,6 +48,13 @@ pub fn blue(s: &str) -> String {
     // hard-to-read dark navy on most terminals; this is softer and lighter.
     paint("38;5;111", s)
 }
+
+/// [`blue`] for a line written to stderr: gated on stderr being a TTY, so a
+/// cron mail or a redirected stderr stays plain text.
+pub fn blue_err(s: &str) -> String {
+    let on = std::env::var_os("NO_COLOR").is_none() && std::io::stderr().is_terminal();
+    paint_when(on, "38;5;111", s)
+}
 pub fn green(s: &str) -> String {
     paint("32", s)
 }

@@ -50,9 +50,23 @@ pub(crate) struct Cli {
 #[derive(Subcommand)]
 pub(crate) enum Cmd {
     /// Refresh metadata from every repo. `update gpg` imports repo GPG keys.
+    ///
+    /// The first time a repo's GPG-KEY is seen it is pinned and its fingerprint
+    /// shown: compare it with the one the publisher gives. With `key=` on the
+    /// repo's line the key is checked against it first, and a new key that
+    /// `key=` names replaces the pin. A key that changes otherwise freezes the
+    /// repo (see `trust-repo`). A repo with a pinned key is not used while its
+    /// list is unsigned or signed by a key that expired or was revoked.
+    /// `update gpg` does only the key step.
+    ///
+    /// `--force` fetches every repo again, the ones that look up to date too
+    /// (frozen repos stay skipped); everything else is as in a normal update.
     Update {
         /// `gpg`: import the repos' GPG keys instead.
         mode: Option<String>,
+        /// Fetch every repo again, even those that look up to date.
+        #[arg(long)]
+        force: bool,
     },
     /// Find a package by exact name; `--partial` lists every name containing it.
     ///
@@ -79,6 +93,15 @@ pub(crate) enum Cmd {
     Info {
         /// The package name.
         name: String,
+        /// Every dependency of each repo's build, all levels down, with what is
+        /// installed, in one table per repo. Read only, changes nothing.
+        #[arg(long, conflicts_with = "rdeps")]
+        tree: bool,
+        /// The packages that list NAME in their `PACKAGE REQUIRED:` line, one
+        /// table per repo. Reads only each repo's PACKAGES.TXT: a repo that does
+        /// not list its dependencies there correctly gives a wrong answer.
+        #[arg(long)]
+        rdeps: bool,
     },
     /// List configured repositories and their priorities.
     ///
@@ -343,12 +366,18 @@ pub(crate) enum Cmd {
     },
     /// Add a binary repository to the `repos` file.
     ///
-    /// `add-repo PRIORITY NAME URL [official] [immutable] [subtree] [verify=...]`.
+    /// `add-repo PRIORITY NAME URL [official] [immutable] [subtree] [verify=...] [key=...]`.
     /// URL must be http:// or https:// and unique. Separate words, no quotes
     /// (quote only a URL that contains shell-special characters). `immutable`
     /// keeps every package attributed to the repo out of clean-system.
     /// `subtree` marks a Slackware distribution subtree (extra/, patches/, ...)
     /// whose packages download from the parent (root) URL.
+    /// `key=FINGERPRINT` (40 hex characters, no spaces; several separated by
+    /// commas) is the repo key's primary fingerprint as its publisher gives
+    /// it: the key the repo serves is then checked against it before it is
+    /// pinned, and on every update; a key that does not match freezes the
+    /// repo. Without `key=` the key is pinned on first contact and its
+    /// fingerprint shown. Changes nothing with `--dry-run`.
     AddRepo {
         /// A whole number, not used by another repo; higher wins.
         priority: String,
@@ -356,11 +385,15 @@ pub(crate) enum Cmd {
         name: String,
         /// The repo's http:// or https:// address.
         url: String,
-        /// Optional flags: `official`, `immutable`, `subtree`, and/or
-        /// `verify=gpg,md5,...`.
+        /// Optional flags: `official`, `immutable`, `subtree`,
+        /// `verify=gpg,md5,...`, `credentials=NAME`, `insecure`, `key=FINGERPRINT`.
         flags: Vec<String>,
     },
     /// Remove a binary repository (by name) from the `repos` file.
+    ///
+    /// Its pinned GPG key and its trust/quarantine state go with it, so a repo
+    /// added again under the same name starts afresh. Its cached metadata and
+    /// packages stay in the cache. Changes nothing with `--dry-run`.
     DelRepo {
         /// The repo name.
         name: String,
@@ -369,7 +402,7 @@ pub(crate) enum Cmd {
     ///
     /// `pri-repo PRIORITY NAME`. Refuses if NAME is not an active repo
     /// (suggesting the closest match), or if PRIORITY is already used by another
-    /// repo (priorities must be distinct).
+    /// repo (priorities must be distinct). Changes nothing with `--dry-run`.
     PriRepo {
         /// The new priority, not used by another repo.
         priority: String,
@@ -379,6 +412,7 @@ pub(crate) enum Cmd {
     /// Add a build-tag priority line to the `repos` file.
     ///
     /// `add-tag PRIORITY NAME TAG` (e.g. `add-tag 100 SBo _SBo`; no quotes).
+    /// Changes nothing with `--dry-run`.
     AddTag {
         /// A whole number; higher wins.
         priority: String,
@@ -388,6 +422,8 @@ pub(crate) enum Cmd {
         tag: String,
     },
     /// Remove a build-tag priority line (by its TAG) from the `repos` file.
+    ///
+    /// Changes nothing with `--dry-run`.
     DelTag {
         /// The build tag of the line to remove.
         tag: String,
@@ -395,7 +431,8 @@ pub(crate) enum Cmd {
     /// Re-run the safety vetting on a repo on demand.
     ///
     /// Fetches metadata only. Quarantines it if it fails, or clears a prior
-    /// quarantine if it now passes.
+    /// quarantine if it now passes. Pins the repo's GPG key on first contact and
+    /// shows its fingerprint. With `--dry-run` it fetches and changes nothing.
     VetRepo {
         /// The repo name.
         name: String,
@@ -403,14 +440,20 @@ pub(crate) enum Cmd {
     /// Trust a quarantined repo, lifting its freeze.
     ///
     /// Lets it be used again. This overrides slacker's safety verdict — at your
-    /// own responsibility.
+    /// own responsibility. For a repo frozen because its GPG key changed (the
+    /// publisher moved to a new key), it fetches the key the repo serves now,
+    /// shows it next to the pinned one and asks before pinning it: check the new
+    /// fingerprint against the publisher's announcement first. While the served
+    /// key does not match the repo's `key=`, it refuses. Changes nothing with
+    /// `--dry-run`.
     TrustRepo {
         /// The repo name.
         name: String,
     },
     /// Manually quarantine a repo so it provides no packages.
     ///
-    /// Freezes the repo until you `trust-repo` it again.
+    /// Freezes the repo until you `trust-repo` it again. Changes nothing with
+    /// `--dry-run`.
     DistrustRepo {
         /// The repo name.
         name: String,

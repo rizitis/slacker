@@ -1,3 +1,97 @@
+Version Beta 0.14.4
+=====
+
+slacker is now a complete package manager for Slackware-current.
+
+-   One command tells you the state of your system.
+-   One command brings it up to date, from every repository you trust,
+    in the order you set.
+-   When something goes wrong, slacker tells you what and how to fix it.
+
+What it brings together:
+
+  * repository priorities, pins and freezes; nothing moves to another
+    source unless you say so
+  * dependencies read from the repositories' own metadata
+  * GPG keys pinned on first contact and checked on every update;
+    md5, sha256 and sha512 checksums for lists and packages
+  * a repository that serves tampered metadata is frozen, never used
+  * status: mirror, repos, keys, package records, .new files, kernels
+    and DKMS modules, in one view
+  * fix-upgrade repairs what an interrupted upgradepkg left behind
+  * revert-pkg goes back to an earlier build
+  * check-restart, a disk space check, and config files that are never
+    overwritten behind your back
+  * slacker-gui for those who prefer a window
+  * slacker-flatpak (testing) for Flatpak applications, run as the
+    user, never as root
+
+All of it on top of pkgtools, as Slackware has always worked.
+slacker keeps no database of its own: your system is the truth.
+
+=====================================================================
+From here on the work is finding and fixing bugs. New features will
+come **only** when there is a real need. The one known open item is
+upgrade-dist, which will get a thorough review after Slackware 16.0
+is released.
+=====================================================================
+
+- Update: slacker-gui
+    - credit @conraid, @danix, @n4t3r and @gegechris99 as collaborators
+- Update: slacker-cli
+    - upgrade-all, slacker-gui: after slacker upgrades itself, running the command again is optional, not mandatory
+    - check-updates: with updates pending, the closing line goes to stderr, as
+      with slackpkg, so the Slackware root crontab mails it
+    - Lock file taken with `std File::try_lock;` a real lock error is now reported as such
+    - Ready for CHECKSUMS.sha512 (and its .asc), next to CHECKSUMS.md5 or
+      instead of it: its signature, PACKAGES.TXT, MANIFEST and packages are
+      checked by it. VERIFY's "sha" covers SHA-256 and SHA-512.
+    - Update `slacker <cmd> --help`
+    - del-repo also removes the repo's pinned GPG key and trust state, so a
+      repo added again under the same name starts afresh.
+    - A repo with a pinned key is no longer used when its list is unsigned, or
+      signed by a key that expired or was revoked; before, it went on with md5
+      only. A publisher who stopped signing on purpose needs verify=md5 on the
+      repo's line.
+    - A repo with a pinned key whose signed list cannot be verified (the key
+      expired or was revoked) is no longer used with md5 only; update says so.
+      A pinned repo that stops signing its list gets a warning.
+    - --dry-run is now honoured by add-repo, del-repo, pri-repo, add-tag,
+      del-tag, vet-repo, trust-repo and distrust-repo (they changed the
+      configuration before).
+    - When a repo's GPG key changes, trust-repo NAME shows the new key next to
+      the pinned one and asks before pinning it (before: delete the pin file by
+      hand). A repo with key= takes the new key when key= names it; list both
+      (key=OLD,NEW) during a key change.
+    - New repos flag key=FINGERPRINT (also for add-repo): the full fingerprint
+      of the repo's signing key, as its publisher gives it. The key the repo
+      serves is checked against it before it is pinned and on every update;
+      a key that does not match freezes the repo. Without key= nothing changes
+      (the key is pinned on first contact, as before). An older slacker refuses
+      a repos file that uses key= (unknown flag).
+    - add-repo and vet-repo show the fingerprint of a key they pin for the
+      first time, as update does (before, a repo added with add-repo never
+      showed it).
+    - update, add-repo, vet-repo: a PACKAGES.TXT that cannot be fetched is
+      marked "failed" on its own line; the next line no longer runs into it.
+    - update --force: fetch every repo again, the up-to-date ones too.
+    - After installing a kernel, the reboot reminder lists DKMS modules that
+      are not built for it (read from /var/lib/dkms only).
+    - install, upgrade and reinstall list the dependencies that are already
+      installed and need nothing, so every dependency of the named packages is
+      visible (#28).
+    - info --rdeps NAME: per repo, the packages whose PACKAGE REQUIRED line
+      names NAME. Reads only PACKAGES.TXT (issue #28).
+    - info --tree NAME: the whole dependency tree, one table per repo that
+      offers NAME, with the status of each dependency. Read only (issue #28).
+    - info: a blank line between repositories, so each one is easy to tell apart.
+    - The "already installed" dependency list shows the source's priority.
+    - A build a repo lists twice (the same file in two directories) is now taken
+      from its first entry everywhere; before, dependencies and upgrade-all took
+      the last one. info shows it once, with the other series.
+- Update: wiki and man pages
+---
+
 Version Beta 0.14.3
 =====
 - Update: slacker-gui

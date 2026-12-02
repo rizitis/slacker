@@ -1,4 +1,4 @@
-.TH SLACKER 8 "November 2026" "slacker 0.14.3" "Slackware Package Management"
+.TH SLACKER 8 "December 2026" "slacker 0.14.4" "Slackware Package Management"
 .SH NAME
 slacker \- a real Slackware package manager written in Rust
 .SH SYNOPSIS
@@ -69,7 +69,10 @@ Directory holding the plain\-text configuration files. Default
 Assume "yes" to confirmation prompts.
 .TP
 .B \-\-dry\-run
-Show what would happen without changing the system.
+Show what would happen without changing the system. The repository commands
+.RB ( add-repo ", " del-repo ", " pri-repo ", " add-tag ", " del-tag ", "
+.BR vet-repo ", " trust-repo ", " distrust-repo )
+also change nothing under it.
 .TP
 .B \-\-no\-deps
 Do not read
@@ -84,13 +87,20 @@ Print version and exit.
 .SH COMMANDS
 .SS Metadata
 .TP
-.B update \fR[\fBgpg\fR]
+.B update \fR[\fB\-\-force\fR] [\fBgpg\fR]
 First checks every active repository for changes (cheaply: the official repo by
 its ChangeLog, the others by comparing CHECKSUMS.md5) and prints a status table.
 If nothing has changed it stops with \fIAll up\-to\-date\fR and touches nothing.
 Otherwise it lists the repositories that have updates and lets you refresh all
 of them, a chosen subset (by number), or none. Only the repositories you pick
 are downloaded; the rest are left untouched.
+.B \-\-force
+lists every repository as one to refresh, the up\-to\-date ones marked
+.IR "up\-to\-date (forced)" ,
+with the same choice; frozen repositories stay skipped, and everything else
+(signatures, checksums, the older\-list question) is as in a normal update.
+It does not go with
+.BR gpg .
 .IP
 For each repository it refreshes,
 .B update
@@ -145,7 +155,9 @@ should be run once before the first
 Check every configured repository for pending updates since the last update, one
 status line per repo. The official repo is checked via its ChangeLog; external
 repos by comparing CHECKSUMS.md5 against the cached copy. Exits 100 if any repo
-has updates pending.
+has updates pending. The status lines go to standard output; when updates are
+pending, the closing line goes to standard error, as with slackpkg, so a cron
+job that discards standard output still mails it to root.
 .TP
 .B show-changelog \fR[\fIREPO\fR]
 Page the ChangeLog of the official (tracked) repository, fetched from the
@@ -202,9 +214,13 @@ ship the same file under the same package name only the build actually on the
 system reads
 .IR installed .
 .TP
-.BI info " PACKAGE"
+.BI info " \fR[\fB\-\-tree\fR|\fB\-\-rdeps\fR] \fIPACKAGE"
 Show the installed version and the available candidates per repository
-(highest priority first), with sizes and description. For a candidate that
+(highest priority first), with sizes and description. A repository that lists
+the same build more than once (the same file in two directories) is shown
+once, its other series named as
+.IR "also listed in" .
+For a candidate that
 declares dependencies (its
 .I .dep
 file, else
@@ -216,6 +232,55 @@ read the same way installing reads them), a
 line lists them and marks each one that is not pulled in, by a
 .B nodep
 rule or because it is frozen.
+.IP
+With
+.BR \-\-tree ,
+the whole dependency tree instead: one table per repository that offers
+.IR PACKAGE ,
+because repositories do not all build a package with the same dependencies.
+Each dependency is listed once, under the package that first needs it, and is
+read as installing reads it: from the repository of the package that needs it.
+Its status is
+.I installed
+(with the installed build and its source and priority),
+.I other build
+(installed from another source),
+.I new
+(not installed, the repository offers it),
+.IR "not found" ,
+.I nodep
+or
+.I frozen
+(not pulled in). The tree is followed below every dependency the repository
+offers. Read only; it installs nothing.
+.IP
+With
+.BR \-\-rdeps ,
+the other way round: per repository, highest priority first, the packages
+whose
+.I PACKAGE REQUIRED
+line names
+.IR PACKAGE ,
+one level only, each with its build and whether that build
+.RI ( yes )
+or another one
+.RI ( "other build" )
+is installed.
+.B It reads only each repository's
+.BR PACKAGES.TXT :
+not the
+.I .dep
+files installing reads, and nothing from the network. A repository that does
+not list its dependencies in
+.I PACKAGE REQUIRED
+correctly gives a wrong answer. Where a repository's
+.I CHECKSUMS.md5
+lists a
+.I .dep
+for a package with no
+.I PACKAGE REQUIRED
+line, the number of such packages is printed, as they were not read. Exits 20
+when no package names it. Read only.
 .TP
 .B history \fR[\fINAME\fR]
 Print a chronological log of package changes \(em installed, upgraded,
@@ -1010,7 +1075,11 @@ Append a binary repository to the
 file. The URL must be
 .IR http:// " or " https://
 and not already in use. Optional flags (separate words, any order):
-.BR official ", " immutable ", " subtree ", " insecure ", " verify= "gpg,md5,... , and " credentials= NAME.
+.BR official ", " immutable ", " subtree ", " insecure ", " verify= "gpg,md5,... , " credentials= NAME ", and " key= FINGERPRINT.
+.B key=
+gives the fingerprint of the repository's key, as its publisher gives it, so the
+key is checked before it is pinned (see
+.BR "Key pinning" ).
 The
 .BI credentials= NAME
 flag authenticates to a repository that requires a login: it references a
@@ -1036,7 +1105,9 @@ The line is validated and, on confirmation, the repo is fetched and vetted (see
 .B del-repo \fINAME\fR
 Remove a binary repository (by name) from the
 .I repos
-file.
+file, together with its pinned GPG key and its trust and quarantine state, so
+a repository added again under the same name starts afresh (its key is pinned
+and shown on first contact). Its cached metadata and packages stay in the cache.
 .TP
 .B pri-repo \fIPRIORITY NAME\fR
 Change the priority of an existing repository in the
@@ -1064,7 +1135,10 @@ passes.
 .TP
 .B trust-repo \fINAME\fR
 Lift the quarantine on a repo so it can be used again. This overrides slacker's
-safety verdict, at your own responsibility.
+safety verdict, at your own responsibility. When the repo was frozen because its
+GPG key changed, it fetches the key the repo serves now, shows it next to the
+pinned one and asks before pinning it (see
+.BR "Key pinning" ).
 .TP
 .B distrust-repo \fINAME\fR
 Manually quarantine (freeze) a repo so it provides no packages until you
@@ -1122,6 +1196,31 @@ counted, at their compressed size, on the filesystem of
 The free space is what
 .B df
 reports for unprivileged use.
+.SH KERNEL UPGRADES
+When
+.BR install ", " upgrade ", " reinstall ", " upgrade-all ", " install-new
+or
+.B install-template
+installs a kernel package, slacker ends with a reminder to check the
+bootloader and the initrd before rebooting. The kernel package runs
+.B geninitrd
+itself, which runs the DKMS hooks in
+.IR /etc/geninitrd.d/ ;
+geninitrd does not stop when one of them fails, and the package still installs.
+So slacker then looks in the DKMS tree,
+.IR /var/lib/dkms/ ,
+for modules that are installed for some kernel but not for the new one (dkms
+marks a module installed for a kernel with the link
+.IR kernel\-VERSION\-ARCH ),
+and lists them in the same reminder, with the build log when one is found, and
+asks to run
+.B dkms status
+before rebooting. It only reads that directory: it runs nothing and builds
+nothing. Without DKMS, or when every module is built, nothing more is printed.
+.B upgrade-dist
+has its own reminder and does not use this one, and
+.B revert-pkg
+prints none.
 .SH PATTERNS
 A
 .I PATTERN
@@ -1241,11 +1340,42 @@ sets the package verification policy.
 With
 .IR all ,
 a GPG signature is verified when present (a bad signature always fails), and at
-least one integrity checksum (md5 or sha) must be present and match; if neither
+least one integrity checksum (md5 or sha) must be present and match. For a
+repository whose key is pinned, a signed list whose signature cannot be verified
+(the key expired or was revoked, or its public key is missing) means the
+repository is not used, as with
+.IR gpg ;
+so is a list that is not signed at all (if its publisher stopped signing on
+purpose, set
+.I verify=md5
+on its repos line, at your own risk). If neither
 md5 nor sha is available, installation stops. A comma list such as
 .I gpg,md5,sha
 REQUIRES those methods: if one is absent slacker stops and explains how to relax
 it.
+.I sha
+covers both SHA\-256
+.RI ( CHECKSUMS.sha256 )
+and SHA\-512
+.RI ( CHECKSUMS.sha512 );
+.I sha256
+and
+.I sha512
+are accepted as the same word. A repository that ships
+.I CHECKSUMS.sha512
+with its signature
+.IR CHECKSUMS.sha512.asc ,
+next to
+.I CHECKSUMS.md5
+or instead of it, has that list verified against its pinned key like
+.IR CHECKSUMS.md5 ;
+it then also checks
+.I PACKAGES.TXT
+and, when no md5 is listed for it,
+.IR MANIFEST.bz2 ,
+and every package it lists is checked by its SHA\-512. When both lists are
+there and only one verifies, the other is not used. A bad signature on either
+freezes the repository.
 .I none
 disables verification. Override per repo with a
 .I verify=
@@ -1431,7 +1561,7 @@ errors out if two are active. Supports
 .TP
 .I /etc/slacker/repos
 Repository priorities, names and external repositories, one per line as
-.IR "priority name url" " [" official "] [" immutable "] [" subtree "] [" insecure "] [" verify= ...] [ credentials= ...].
+.IR "priority name url" " [" official "] [" immutable "] [" subtree "] [" insecure "] [" verify= ...] [ credentials= ...] [ key= ...].
 Higher priority wins. The URL field may be a literal URL, the keyword
 .B mirror
 (filled in from the active line in
@@ -1470,6 +1600,11 @@ http exposes the login on the wire. Without it a credentials= repo over http is
 refused by
 .B add-repo
 and, if written by hand, its credentials are withheld.
+.BI key= FINGERPRINT
+is the primary fingerprint of the repository's signing key, the full 40 hex
+characters with no spaces (several separated by commas), as the repository's
+publisher gives it. Without it the key is pinned on first contact (see
+.BR "Key pinning" ).
 .TP
 .I /etc/slacker/credentials.d/
 Per\(hyrepository login credentials, one file per set, referenced from a repos
@@ -1692,7 +1827,18 @@ reads it and, before installing the package, pulls in any missing dependencies
 from the
 .I same
 repository, recursively. Dependencies already satisfied by the same
-repository's build are left alone. A dependency that is installed but differs
+repository's build, or installed and not offered by that repository, are left
+alone; for
+.BR install ", " upgrade " and " reinstall
+the plan lists them first, under
+.IR "These dependencies are already installed (nothing to do)" ,
+with the installed build, its source and the package that needs it, so every
+dependency of the named packages is visible
+.RB ( upgrade-all ,
+.B install-new
+and
+.B install-template
+do not list them: it would be a long list on every run). A dependency that is installed but differs
 from what the repository offers (for example installed from another source) is
 handled by source priority. If the installed copy comes from a
 .I lower\-priority
@@ -1763,7 +1909,7 @@ broken at the source: remove it from
 .IR repos .
 .PP
 Before installation each package is checked according to the repo's policy: its
-md5 (and sha when provided) from the signature\-verified CHECKSUMS, and \(em when
+md5 (and SHA\-256 or SHA\-512 when provided) from the signature\-verified CHECKSUMS, and \(em when
 the policy includes gpg \(em its own detached
 .I .txz.asc
 signature, which most Slackware repositories ship per package. A bad per\-package
@@ -1791,10 +1937,64 @@ The first time a repository's
 .I GPG-KEY
 is imported, slacker pins its fingerprint. On every later import the fetched key
 must match the pinned one; a changed or substituted key is refused as a possible
-attack rather than trusted silently. (For a
+attack rather than trusted silently: the repository is frozen. A list signed by
+the pinned key after it expired or was revoked is not used either; when the
+publisher extends the key, the next
+.B update
+takes the renewed
+.I GPG-KEY
+and the repository is used again. (For a
 .B subtree
 repo the key is fetched from the parent/root URL, where Slackware keeps the one
 key that signs the whole tree.)
+.PP
+When a publisher announces a new key, check its fingerprint against the
+announcement and run
+.BI "trust-repo " NAME \fR.
+It fetches the key the repository serves now, shows its fingerprints next to the
+pinned ones and asks
+.RB ( \-\-yes
+answers yes); on yes it pins exactly the key it showed and lifts the freeze,
+and the next
+.B update
+uses the repository again. On no nothing changes. With
+.B \-\-dry\-run
+it only says what it would do.
+.PP
+Trust on first use trusts whatever key the repository serves the first time.
+To check it beforehand, give the fingerprint the repository's publisher gives
+with
+.BI key= FINGERPRINT
+on its
+.I repos
+line (or to
+.BR add-repo ).
+Every primary key in the served
+.I GPG-KEY
+must then be one of the fingerprints given, before anything is pinned or
+imported and again on every later
+.BR update ;
+subkeys are pinned with it as usual. A key that does not match freezes the
+repository (as a changed key does); after fixing
+.BR key= ,
+.B trust-repo
+lifts the freeze (it refuses while the served key still does not match) and the
+next
+.B update
+checks the key again. A repository with
+.B key=
+changes keys through it: when the served key is one that
+.B key=
+names but not the pinned one, the pin is replaced without asking and
+.B update
+shows the old and the new fingerprints. During a key change list both, as
+.BR key= OLD,NEW,
+and drop the old one later. Without
+.B key=
+nothing changes. A
+.B key=
+has no effect on a repository verified without GPG
+.RB ( verify=md5 " or " verify=none ).
 .PP
 .B Quarantine and trust.
 A repository that fails vetting \(em unreachable, or serving metadata that looks
@@ -1896,7 +2096,8 @@ newer, no match in a search.
 .TP
 .B 50
 .B slacker
-upgraded itself and must be re\-run.
+upgraded itself together with the rest of the plan. Running the command again
+is optional, not mandatory.
 .TP
 .B 100
 There are pending updates (from

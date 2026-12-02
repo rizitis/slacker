@@ -247,11 +247,26 @@ impl PkgDb {
         // (`@repo 100% name`) forces the source. Either restricts candidates to
         // that one repo, ignoring priority.
         let forced = explicit.or_else(|| self.pins.get(name).map(String::as_str));
-        self.all
+        let w = self
+            .all
             .iter()
             .filter(|p| p.id.name == name)
             .filter(|p| forced.is_none_or(|r| p.repo == r))
-            .max_by(|a, b| self.repo_priority(&a.repo).cmp(&self.repo_priority(&b.repo)))
+            .max_by(|a, b| self.repo_priority(&a.repo).cmp(&self.repo_priority(&b.repo)))?;
+        Some(self.first_listed(w, |_| true))
+    }
+
+    /// The first entry the winner's repo lists for the very same build. A repo
+    /// may list one build more than once (the same file in two directories,
+    /// e.g. lngn's `_packages/` and a per-category one); `max_by` returns the
+    /// last of equals, while `info`, `download` and a named install take the
+    /// first, so every path now takes the same entry. Which repo and which
+    /// build win is unchanged.
+    fn first_listed<'a>(&'a self, w: &'a AvailPkg, keep: impl Fn(&AvailPkg) -> bool) -> &'a AvailPkg {
+        self.all
+            .iter()
+            .find(|p| p.repo == w.repo && p.id == w.id && keep(p))
+            .unwrap_or(w)
     }
 
     /// Resolve to the highest-priority candidate that is NOT frozen — the
@@ -271,6 +286,7 @@ impl PkgDb {
             .filter(|p| forced.is_none_or(|r| p.repo == r))
             .filter(|p| !p.frozen)
             .max_by(|a, b| self.repo_priority(&a.repo).cmp(&self.repo_priority(&b.repo)))
+            .map(|w| self.first_listed(w, |p| !p.frozen))
     }
 
     /// All candidates for a name across repos (highest priority first).
@@ -790,6 +806,7 @@ mod upgrade_tests {
             description: String::new(),
             md5: None,
             sha: None,
+            sha512: None,
             required: Vec::new(),
             conflicts: Vec::new(),
             suggests: String::new(),
@@ -804,6 +821,39 @@ mod upgrade_tests {
             priority.insert(n.to_string(), *p);
         }
         PkgDb { all: pkgs, priority, official_priority: official, pins: HashMap::new() }
+    }
+
+    #[test]
+    fn a_build_listed_twice_by_one_repo_resolves_to_its_first_entry() {
+        // lngn lists one file under _packages/ and again under a category dir
+        let mut first = avail("obs-studio-33.0.3-x86_64-1_lngn", "lngn");
+        first.location = "./_packages".into();
+        let mut second = avail("obs-studio-33.0.3-x86_64-1_lngn", "lngn");
+        second.location = "./obs".into();
+        let d = db(vec![first, second], &[("lngn", 79)], None);
+        assert_eq!(d.resolve("obs-studio").unwrap().location, "./_packages");
+        assert_eq!(d.resolve("lngn:obs-studio").unwrap().location, "./_packages");
+        assert_eq!(d.resolve_unfrozen("obs-studio").unwrap().location, "./_packages");
+
+        // the first entry frozen (a series rule), the second not: the unfrozen one
+        let mut a = avail("foo-1-x86_64-1", "r");
+        a.location = "./a".into();
+        a.frozen = true;
+        let mut b = avail("foo-1-x86_64-1", "r");
+        b.location = "./b".into();
+        let d = db(vec![a, b], &[("r", 10)], None);
+        assert_eq!(d.resolve_unfrozen("foo").unwrap().location, "./b");
+
+        // which repo and which build win is unchanged: equal priorities still
+        // give the last repo listed, and two different builds the last one
+        let d = db(
+            vec![avail("bar-1-x86_64-1", "r1"), avail("bar-1-x86_64-2", "r2")],
+            &[("r1", 10), ("r2", 10)],
+            None,
+        );
+        assert_eq!(d.resolve("bar").unwrap().repo, "r2");
+        let d = db(vec![avail("baz-1-x86_64-1", "r"), avail("baz-2-x86_64-1", "r")], &[("r", 10)], None);
+        assert_eq!(d.resolve("baz").unwrap().id.version, "2");
     }
 
     #[test]
@@ -1469,6 +1519,7 @@ mod series_match_tests {
             description: String::new(),
             md5: None,
             sha: None,
+            sha512: None,
             required: Vec::new(),
             conflicts: Vec::new(),
             suggests: String::new(),

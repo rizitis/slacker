@@ -3,7 +3,7 @@
 use crate::cli::Cli;
 use crate::config::Config;
 use crate::{
-    hilite_keys, parse_selection, update_one_repo, warn_unverified_repos, OlderList, Outcome, UpdateOutcomes,
+    hilite_keys, parse_selection, update_one_repo_with, warn_unverified_repos, OlderList, Outcome, UpdateOutcomes,
 };
 use crate::{changelog, config, download, gpg, repo, stockdb, ui};
 use std::io::Write;
@@ -65,7 +65,10 @@ fn refresh_stock_db(cfg: &Config) {
     }
 }
 
-pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>) -> Result<Outcome, String> {
+pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>, force: bool) -> Result<Outcome, String> {
+    if mode == Some("gpg") && force {
+        return Err("--force is for `slacker update`; `update gpg` always fetches every key".into());
+    }
     if mode == Some("gpg") {
         let mut newly = 0;
         for r in cfg.repos_by_priority() {
@@ -82,6 +85,11 @@ pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>) -> Result<
                     println!("    {}", ui::white(&format!("fingerprint: {fpr}")));
                 }
                 Ok(gpg::ImportOutcome::AlreadyTrusted) => println!("{}", ui::dim("ok (already pinned)")),
+                Ok(gpg::ImportOutcome::Replaced(old, new)) => {
+                    println!("{}", ui::green("replaced as key= says"));
+                    println!("    {}", ui::white(&format!("old: {old}")));
+                    println!("    {}", ui::white(&format!("new: {new}")));
+                }
                 Err(e) => println!("{}", ui::red(&format!("skipped ({})", e.message()))),
             }
         }
@@ -164,7 +172,11 @@ pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>) -> Result<
 
     let mut needing: Vec<&config::Repo> = Vec::new();
     for (r, s) in repos.iter().zip(statuses.iter()) {
-        let (num, status_txt) = if needs(s) {
+        let (num, status_txt) = if force && !needs(s) {
+            // --force: an up-to-date repo is fetched again too.
+            needing.push(*r);
+            (ui::cyan(&format!("{:>2}", needing.len())), ui::yellow("up-to-date (forced)"))
+        } else if needs(s) {
             needing.push(*r);
             let txt = match s {
                 changelog::UpdateStatus::Unknown => ui::yellow("new (will update)"),
@@ -252,7 +264,7 @@ pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>) -> Result<
     println!();
     for r in &chosen {
         let track = changelog_repo.as_deref() == Some(r.name.as_str());
-        update_one_repo(cfg, r, track, OlderList::Ask(cli.yes), &mut out);
+        update_one_repo_with(cfg, r, track, OlderList::Ask(cli.yes), &mut out, true);
     }
     let updated: Vec<&str> = chosen.iter().map(|r| r.name.as_str()).collect();
     fill_missing_manifests(cfg, &repos, &updated);
@@ -278,7 +290,14 @@ pub(crate) fn cmd_update(cli: &Cli, cfg: &Config, mode: Option<&str>) -> Result<
                 out.inconsistent.join(", ")
             ))
         );
-        println!("  {}", ui::dim("The mirror served a PACKAGES.TXT that does not match its CHECKSUMS.md5."));
+        println!(
+            "  {}",
+            ui::dim(if out.inconsistent_sha512 {
+                "The mirror served a PACKAGES.TXT that does not match its CHECKSUMS.md5 or CHECKSUMS.sha512."
+            } else {
+                "The mirror served a PACKAGES.TXT that does not match its CHECKSUMS.md5."
+            })
+        );
         println!("  {}", ui::dim("The mirror is mid-sync or serves a stale cached copy. Their previous metadata"));
         println!("  {}", ui::dim("was kept unchanged. Run `slacker update` again later, or choose another mirror."));
     }

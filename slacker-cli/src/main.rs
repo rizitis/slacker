@@ -214,12 +214,12 @@ fn run(cli: &Cli) -> Result<Outcome, String> {
         duplicate_guard(cli, &cfg)?;
     }
     match &cli.command {
-        Cmd::Update { mode } => cmd_update(cli, &cfg, mode.as_deref()),
+        Cmd::Update { mode, force } => cmd_update(cli, &cfg, mode.as_deref(), *force),
         Cmd::Search { partial, exact, pattern } => {
             cmd_search(&cfg, pattern, *partial || (cfg.search_partial && !*exact))
         }
         Cmd::FileSearch { filename } => cmd_file_search(&cfg, filename),
-        Cmd::Info { name } => cmd_info(&cfg, name),
+        Cmd::Info { name, tree, rdeps } => cmd_info(&cfg, name, *tree, *rdeps),
         Cmd::ListRepos => cmd_list_repos(&cfg),
         Cmd::Status => unreachable!("status is dispatched before config load"),
         Cmd::Install { patterns } => cmd_install(cli, &cfg, patterns),
@@ -259,7 +259,7 @@ fn run(cli: &Cli) -> Result<Outcome, String> {
         Cmd::PriRepo { priority, name } => cmd_pri_repo(cli, &cfg, priority, name),
         Cmd::AddTag { priority, name, tag } => cmd_add_tag(cli, &cfg, priority, name, tag),
         Cmd::DelTag { tag } => cmd_del_tag(cli, &cfg, tag),
-        Cmd::VetRepo { name } => cmd_vet_repo(&cfg, name),
+        Cmd::VetRepo { name } => cmd_vet_repo(cli, &cfg, name),
         Cmd::TrustRepo { name } => cmd_trust_repo(cli, &cfg, name),
         Cmd::DistrustRepo { name } => cmd_distrust_repo(cli, &cfg, name),
     }
@@ -353,14 +353,8 @@ struct Lock {
 /// may remain, but it carries no lock without a live owner).
 fn acquire_lock() -> Result<Lock, String> {
     use std::io::Write as _;
-    use std::os::unix::io::AsRawFd;
 
     const LOCK_PATH: &str = "/run/slacker.lock";
-    const LOCK_EX: i32 = 2; // exclusive
-    const LOCK_NB: i32 = 4; // non-blocking
-    extern "C" {
-        fn flock(fd: i32, operation: i32) -> i32;
-    }
 
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -372,16 +366,23 @@ fn acquire_lock() -> Result<Lock, String> {
         .open(LOCK_PATH)
         .map_err(|e| format!("cannot open lock file {LOCK_PATH}: {e}"))?;
 
-    let rc = unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) };
-    if rc != 0 {
-        let who = std::fs::read_to_string(LOCK_PATH)
-            .ok()
-            .and_then(|s| s.trim().parse::<i32>().ok())
-            .map(|p| format!(" (PID {p})"))
-            .unwrap_or_default();
-        return Err(format!(
-            "another slacker is already running{who}; wait for it to finish and try again"
-        ));
+    // File::try_lock is flock(LOCK_EX | LOCK_NB) on Linux. Only WouldBlock
+    // means another slacker holds it; any other error is reported as is.
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            let who = std::fs::read_to_string(LOCK_PATH)
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok())
+                .map(|p| format!(" (PID {p})"))
+                .unwrap_or_default();
+            return Err(format!(
+                "another slacker is already running{who}; wait for it to finish and try again"
+            ));
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            return Err(format!("cannot lock {LOCK_PATH}: {e}"));
+        }
     }
 
     // We hold the lock: record our PID for the message the *next* caller sees.
@@ -563,6 +564,47 @@ struct ProtectedDep {
     needed_by: String,
     installed: pkg::PkgId,
     offered: repo::AvailPkg,
+}
+
+/// A dependency that is already installed and needs nothing: the same build
+/// the parent's repo offers, or one that repo does not offer at all. Shown by
+/// install, upgrade and reinstall so every dependency of the named packages is
+/// visible (issue #28); nothing is decided from it.
+struct SatisfiedDep {
+    dep: String,
+    needed_by: String,
+    installed: pkg::PkgId,
+}
+
+/// "These dependencies are already installed (nothing to do):" with each one's
+/// installed build, its source and the package that needs it.
+fn print_satisfied_deps(db: &PkgDb, tag_prios: &[config::TagPriority], satisfied: &[SatisfiedDep]) {
+    if satisfied.is_empty() {
+        return;
+    }
+    let build = |d: &SatisfiedDep| format!("{}-{}-{}", d.installed.version, d.installed.arch, d.installed.build);
+    let src = |d: &SatisfiedDep| installed_source(db, tag_prios, &d.installed);
+    let wdep = satisfied.iter().map(|d| d.dep.len()).chain(std::iter::once(10)).max().unwrap();
+    let wb = satisfied.iter().map(|d| build(d).len()).chain(std::iter::once(9)).max().unwrap();
+    let ws = satisfied.iter().map(|d| src(d).len()).chain(std::iter::once(6)).max().unwrap();
+    println!("\n{}", ui::blue("These dependencies are already installed (nothing to do):"));
+    println!(
+        "  {}  {}  {}  {}",
+        ui::blue(&format!("{:<wdep$}", "Dependency")),
+        ui::blue(&format!("{:<wb$}", "Installed")),
+        ui::blue(&format!("{:<ws$}", "Source")),
+        ui::blue("Needed by"),
+    );
+    println!("  {}", ui::dim(&"-".repeat(wdep + 2 + wb + 2 + ws + 2 + 9)));
+    for d in satisfied {
+        println!(
+            "  {}  {}  {}  {}",
+            ui::white(&format!("{:<wdep$}", d.dep)),
+            ui::green(&format!("{:<wb$}", build(d))),
+            ui::dim(&format!("{:<ws$}", src(d))),
+            ui::dim(&d.needed_by),
+        );
+    }
 }
 
 enum KeepChoice {
@@ -759,6 +801,7 @@ fn expand_with_deps(
     resolve: bool,
     assume_yes: bool,
     dry_run: bool,
+    show_satisfied: bool,
 ) -> Result<Vec<PlanItem>, String> {
     if cfg.resolve_stock && !cfg.stock_db_path().exists() {
         eprintln!(
@@ -796,6 +839,7 @@ fn expand_with_deps(
     let mut visiting: HashSet<String> = HashSet::new();
     let mut skip_all = false;
     let mut protected: Vec<ProtectedDep> = Vec::new();
+    let mut satisfied: Vec<SatisfiedDep> = Vec::new();
     // Names already scheduled as roots (e.g. every package upgrade-all will
     // upgrade). A dependency whose name is here will be satisfied by its own
     // root entry, so we must not prompt about it as a "conflict".
@@ -809,9 +853,10 @@ fn expand_with_deps(
             continue;
         }
         let protected_before = protected.len();
+        let satisfied_before = satisfied.len();
         match add_with_deps(
             cfg, db, installed, pkg, action, None, resolve, assume_yes, &root_names,
-            &mut plan, &mut planned, &mut visiting, &mut skip_all, &mut protected,
+            &mut plan, &mut planned, &mut visiting, &mut skip_all, &mut protected, &mut satisfied,
         ) {
             Ok(()) => {}
             // An abnormally deep chain means a hostile or broken repo, not a reason
@@ -819,11 +864,18 @@ fn expand_with_deps(
             Err(e) if e.starts_with(DEEP_CHAIN_ERR) => {
                 visiting.clear(); // the aborted descent left its path behind
                 protected.truncate(protected_before);
+                satisfied.truncate(satisfied_before);
                 quarantine_deep_repo(cfg, &repo_name, &e, dry_run);
                 quarantined_now.insert(repo_name);
             }
             Err(e) => return Err(e),
         }
+    }
+    // Only for the packages named on the command line (install, upgrade,
+    // reinstall): in upgrade-all or install-new it would be a long list on
+    // every run.
+    if show_satisfied {
+        print_satisfied_deps(db, &cfg.tag_priorities, &satisfied);
     }
     // Dependencies kept by the priority rule: show them and let the user replace
     // any with the version offered by the repo that pulled them in. Anything the
@@ -834,7 +886,7 @@ fn expand_with_deps(
             add_with_deps(
                 cfg, db, installed, o, InstallAction::Upgrade, None, resolve, assume_yes,
                 &root_names, &mut plan, &mut planned, &mut visiting, &mut skip_all,
-                &mut Vec::new(),
+                &mut Vec::new(), &mut Vec::new(),
             )?;
         }
     }
@@ -896,6 +948,7 @@ fn add_with_deps(
     visiting: &mut HashSet<String>,
     skip_all: &mut bool,
     protected: &mut Vec<ProtectedDep>,
+    satisfied: &mut Vec<SatisfiedDep>,
 ) -> Result<(), String> {
     let name = pkg.id.name.clone();
     if planned.contains(&name) {
@@ -962,7 +1015,11 @@ fn add_with_deps(
                 let inst = system::installed_by_name(installed, &dep);
                 match (inst, offered) {
                     // installed, and this repo offers the exact same build: satisfied.
-                    (Some(i), Some(o)) if i.tag() == o.id.tag() => {}
+                    (Some(i), Some(o)) if i.tag() == o.id.tag() => {
+                        if !satisfied.iter().any(|d| d.dep == dep) {
+                            satisfied.push(SatisfiedDep { dep: dep.clone(), needed_by: name.clone(), installed: i.clone() });
+                        }
+                    }
                     // installed but differs from what this repo offers: likely another source — ask.
                     (Some(i), Some(o)) => {
                         if db.installed_outranks(i, &o, &cfg.tag_priorities) {
@@ -991,19 +1048,23 @@ fn add_with_deps(
                                 DepChoice::Replace => add_with_deps(
                                     cfg, db, installed, o, InstallAction::Upgrade, Some(name.clone()),
                                     resolve, assume_yes, root_names, plan, planned, visiting, skip_all,
-                                    protected,
+                                    protected, satisfied,
                                 )?,
                                 DepChoice::Abort => return Err("aborted by user".into()),
                             }
                         }
                     }
                     // installed, this repo doesn't offer it: assume satisfied (e.g. a core package).
-                    (Some(_), None) => {}
+                    (Some(i), None) => {
+                        if !satisfied.iter().any(|d| d.dep == dep) {
+                            satisfied.push(SatisfiedDep { dep: dep.clone(), needed_by: name.clone(), installed: i.clone() });
+                        }
+                    }
                     // not installed, this repo offers it: pull it in as a new install.
                     (None, Some(o)) => add_with_deps(
                         cfg, db, installed, o, InstallAction::Install, Some(name.clone()),
                         resolve, assume_yes, root_names, plan, planned, visiting, skip_all,
-                        protected,
+                        protected, satisfied,
                     )?,
                     // not installed and not offered here: can't satisfy, warn and move on.
                     (None, None) => eprintln!(
@@ -1942,7 +2003,7 @@ pub(crate) fn is_kernel_pkg(name: &str) -> bool {
 /// After a plan that upgraded/installed a kernel, remind the user to refresh the
 /// bootloader and initrd before rebooting (Slackware does not do this
 /// automatically). No-op if the plan touched no kernel package.
-fn kernel_reboot_reminder(plan: &[PlanItem]) {
+fn kernel_reboot_reminder(cfg: &Config, plan: &[PlanItem]) {
     if !plan.iter().any(|it| is_kernel_pkg(&it.pkg.id.name)) {
         return;
     }
@@ -1955,6 +2016,126 @@ fn kernel_reboot_reminder(plan: &[PlanItem]) {
         .filter(|it| is_kernel_pkg(&it.pkg.id.name))
         .any(|it| is_x86_arch(&it.pkg.id.arch));
     println!("  {}", ui::dim(kernel_bootloader_hint(x86)));
+    let root = system::system_root(&cfg.adm_dir);
+    let mut versions: Vec<&str> = plan
+        .iter()
+        .filter(|it| is_kernel_pkg(&it.pkg.id.name))
+        .map(|it| it.pkg.id.version.as_str())
+        .collect();
+    versions.sort_unstable();
+    versions.dedup();
+    for kv in versions {
+        // only a kernel that is really on the system now
+        if !root.join("lib/modules").join(kv).is_dir() {
+            continue;
+        }
+        let missing = dkms_not_built(&root, kv);
+        if missing.is_empty() {
+            continue;
+        }
+        println!();
+        println!("  {}", ui::red(&format!("DKMS modules not built for {kv}:")));
+        let w0 = missing.iter().map(|m| m.0.len()).max().unwrap_or(0);
+        let w1 = missing.iter().map(|m| m.1.len()).max().unwrap_or(0);
+        for (name, ver, log) in &missing {
+            let log = log.as_ref().map(|l| format!("  log: {l}")).unwrap_or_default();
+            println!(
+                "    {}  {}{}",
+                ui::white(&format!("{name:<w0$}")),
+                ui::dim(&format!("{ver:<w1$}")),
+                ui::dim(&log)
+            );
+        }
+        println!("  {}", ui::dim("Run `dkms status` and fix them before you reboot."));
+    }
+}
+
+/// DKMS modules that are installed for some kernel but not for `kv`, read
+/// from the dkms tree under `root` only: dkms marks a module installed for a
+/// kernel with the symlink `var/lib/dkms/<module>/kernel-<kv>-<arch>`. A module
+/// installed for no kernel at all is left out. Nothing is run. Each entry is
+/// (module, its version(s), the build log if one is found).
+fn dkms_not_built(root: &std::path::Path, kv: &str) -> Vec<(String, String, Option<String>)> {
+    let tree = root.join("var/lib/dkms");
+    let Ok(rd) = std::fs::read_dir(&tree) else { return Vec::new() };
+    let mut out = Vec::new();
+    for m in rd.flatten() {
+        let mdir = m.path();
+        if !mdir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&mdir) else { continue };
+        let (mut any, mut this, mut vers) = (false, false, Vec::new());
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let link = e.file_type().is_ok_and(|t| t.is_symlink());
+            if let Some(rest) = n.strip_prefix("kernel-") {
+                if link {
+                    any = true;
+                    this |= rest.strip_prefix(kv).is_some_and(|a| a.starts_with('-'));
+                }
+            } else if e.path().is_dir() {
+                vers.push(n);
+            }
+        }
+        if !any || this {
+            continue;
+        }
+        vers.sort();
+        let log = vers.iter().rev().find_map(|v| {
+            let vd = mdir.join(v);
+            let mut c = vec![vd.join("build/make.log")];
+            if let Ok(a) = std::fs::read_dir(vd.join(kv)) {
+                c.extend(a.flatten().map(|a| a.path().join("log/make.log")));
+            }
+            c.into_iter().find(|p| p.is_file())
+        });
+        let shown = |p: std::path::PathBuf| {
+            p.strip_prefix(root).map(|r| format!("/{}", r.display())).unwrap_or_else(|_| p.display().to_string())
+        };
+        out.push((m.file_name().to_string_lossy().to_string(), vers.join(", "), log.map(shown)));
+    }
+    out.sort();
+    out
+}
+
+#[cfg(test)]
+mod dkms_tests {
+    use super::dkms_not_built;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn dkms_missing_for_new_kernel() {
+        let root = std::env::temp_dir().join(format!("slacker-dkms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let t = root.join("var/lib/dkms");
+        // nvidia: built for 7.3.6 and 7.3.7
+        for k in ["7.3.6", "7.3.7"] {
+            std::fs::create_dir_all(t.join(format!("nvidia/595.99.02/{k}/x86_64/module"))).unwrap();
+            symlink(format!("595.99.02/{k}/x86_64"), t.join(format!("nvidia/kernel-{k}-x86_64"))).unwrap();
+        }
+        // bcachefs: built for 7.3.6 only, a failed build log left behind
+        std::fs::create_dir_all(t.join("bcachefs/1.39.7/7.3.6/x86_64")).unwrap();
+        std::fs::create_dir_all(t.join("bcachefs/1.39.7/build")).unwrap();
+        std::fs::write(t.join("bcachefs/1.39.7/build/make.log"), "error").unwrap();
+        symlink("1.39.7/7.3.6/x86_64", t.join("bcachefs/kernel-7.3.6-x86_64")).unwrap();
+        // only added, never installed anywhere: not reported
+        std::fs::create_dir_all(t.join("foo/1.0")).unwrap();
+        // 7.3.70 must not count as 7.3.7
+        std::fs::create_dir_all(t.join("bar/2.0/7.3.70/x86_64")).unwrap();
+        symlink("2.0/7.3.70/x86_64", t.join("bar/kernel-7.3.70-x86_64")).unwrap();
+
+        let m = dkms_not_built(&root, "7.3.7");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            m,
+            vec![
+                ("bar".to_string(), "2.0".to_string(), None),
+                ("bcachefs".to_string(), "1.39.7".to_string(), Some("/var/lib/dkms/bcachefs/1.39.7/build/make.log".to_string())),
+            ]
+        );
+        assert!(dkms_not_built(std::path::Path::new("/nonexistent-root"), "7.3.7").is_empty());
+    }
 }
 
 /// The hint line under the kernel reminder. On x86, geninitrd rebuilds the
@@ -2356,7 +2537,7 @@ fn execute_plan(cfg: &Config, plan: &[PlanItem], allow_release_mismatch: bool) -
             InstallAction::Upgrade => system::upgrade_only(&it.dest, cfg.terse)?,
             InstallAction::Reinstall => system::reinstall(&it.dest, cfg.terse)?,
         }
-        kernel_reboot_reminder(plan);
+        kernel_reboot_reminder(cfg, plan);
         perl_rebuild_reminder(&cfg.pkg_db_dir, plan);
         return Ok(());
     }
@@ -2403,7 +2584,7 @@ fn execute_plan(cfg: &Config, plan: &[PlanItem], allow_release_mismatch: bool) -
     }
 
     report_batch_failures(plan.len(), installed, &dl_failed, &install_failed);
-    kernel_reboot_reminder(plan);
+    kernel_reboot_reminder(cfg, plan);
     perl_rebuild_reminder(&cfg.pkg_db_dir, plan);
     Ok(())
 }
@@ -2431,7 +2612,7 @@ fn verify_unavailable_error(repo: &str, check: config::Check, config_dir: &std::
     let what = match check {
         config::Check::Gpg => "a GPG signature (CHECKSUMS.md5.asc)",
         config::Check::Md5 => "an md5 checksum (CHECKSUMS.md5)",
-        config::Check::Sha => "a SHA-256 checksum (CHECKSUMS.sha256)",
+        config::Check::Sha => "a SHA checksum (CHECKSUMS.sha256 or CHECKSUMS.sha512)",
     };
     format!(
         "repo '{repo}': '{}' verification is required, but this repo does not provide {what}.\n\
@@ -2567,6 +2748,20 @@ fn fetch_and_verify_metered(
         }
 
         if want_sha {
+            // `sha` covers SHA-256 (CHECKSUMS.sha256) and SHA-512
+            // (CHECKSUMS.sha512): each one the repo lists is checked.
+            if let Some(expected) = &p.sha512 {
+                let got = download::sha512_file(dest)?;
+                if &got != expected {
+                    return Err(format!(
+                        "sha512 mismatch for {}: expected {expected}, got {got} \
+                         (the package may be corrupt or the checksum file is wrong)",
+                        p.filename
+                    ));
+                }
+                any_checked = true;
+                checks.push("sha512".into());
+            }
             match &p.sha {
                 Some(expected) => {
                     let got = download::sha256_file(dest)?;
@@ -2580,6 +2775,7 @@ fn fetch_and_verify_metered(
                     any_checked = true;
                     checks.push("sha".into());
                 }
+                None if p.sha512.is_some() => {}
                 None => {
                     if policy.requires(config::Check::Sha) {
                         return Err(verify_unavailable_error(
@@ -2967,6 +3163,8 @@ struct UpdateOutcomes {
     hard_frozen: Vec<String>,
     /// PACKAGES.TXT did not match its CHECKSUMS.md5; cache left unchanged.
     inconsistent: Vec<String>,
+    /// One of them did not match its CHECKSUMS.sha512 (for the wording).
+    inconsistent_sha512: bool,
     /// The mirror's PACKAGES.TXT is dated before the cached one and was not
     /// taken; cache left unchanged.
     older: Vec<String>,
@@ -2984,12 +3182,40 @@ enum OlderList {
 /// Refresh one repo's metadata. Returns true when the repo ended up with a
 /// fresh, usable package list; false on any failure (the reason is printed and,
 /// where it applies, recorded in `out`).
+/// Verify a repo's checksums lists (CHECKSUMS.md5 and, when there,
+/// CHECKSUMS.sha512) and return one verdict. When one list verifies and the
+/// other does not, the other is dropped from the cache, so none of its hashes
+/// are used, and a note says so.
+fn verify_repo_lists(cfg: &Config, r: &config::Repo) -> Result<gpg::Verify, String> {
+    let (verdict, dropped) = gpg::combine_lists(gpg::verify_lists(r, &cfg.cache_dir, &cfg.state_dir));
+    for (list, why) in dropped {
+        let _ = std::fs::remove_file(repo::meta_path(r, &cfg.cache_dir, list));
+        println!("  {}", ui::dim(&format!("{list}: {why} — not used")));
+    }
+    verdict
+}
+
 fn update_one_repo(
     cfg: &Config,
     r: &config::Repo,
     track_changelog: bool,
     older: OlderList,
     out: &mut UpdateOutcomes,
+) -> bool {
+    // Without CHECKSUMS.sha512: upgrade-dist calls this one and is left as it
+    // was until it is reviewed on its own.
+    update_one_repo_with(cfg, r, track_changelog, older, out, false)
+}
+
+/// `update_one_repo`, saying whether to fetch and check CHECKSUMS.sha512
+/// (`update` does).
+fn update_one_repo_with(
+    cfg: &Config,
+    r: &config::Repo,
+    track_changelog: bool,
+    older: OlderList,
+    out: &mut UpdateOutcomes,
+    sha512: bool,
 ) -> bool {
     println!("{}", ui::blue(&format!("Updating '{}' (priority {}):", r.name, r.priority)));
 
@@ -3016,12 +3242,13 @@ fn update_one_repo(
             confirm("  Use the older list anyway?", false)
         }
     };
-    if let Err(e) = repo::update_repo(
+    if let Err(e) = repo::update_repo_with(
         r,
         &cfg.cache_dir,
         track_changelog,
         r.checks_packages_txt(&cfg.verify),
         &mut accept_older,
+        sha512,
     ) {
         if e.starts_with(repo::OLDER_PREFIX) {
             // Nothing was written: the cache keeps the newer list. Not a reason
@@ -3030,7 +3257,8 @@ fn update_one_repo(
             out.older.push(r.name.clone());
             return false;
         }
-        if e.starts_with(repo::MISMATCH_PREFIX) {
+        if e.starts_with(repo::MISMATCH_PREFIX) || e.starts_with(repo::MISMATCH_SHA512_PREFIX) {
+            out.inconsistent_sha512 |= e.starts_with(repo::MISMATCH_SHA512_PREFIX);
             // The mirror answered, but with files from different moments.
             // Nothing was written, so the cache is as it was and the next
             // update tries again. Not a reason to freeze the repo.
@@ -3108,6 +3336,11 @@ fn update_one_repo(
                 println!("    {}", ui::yellow("verify this matches the repo's published key"));
             }
             Ok(gpg::ImportOutcome::AlreadyTrusted) => {}
+            Ok(gpg::ImportOutcome::Replaced(old, new)) => {
+                println!("  {}", ui::green("GPG: key replaced as key= says"));
+                println!("    {}", ui::white(&format!("old: {old}")));
+                println!("    {}", ui::white(&format!("new: {new}")));
+            }
             Err(gpg::ImportError::KeyChanged(m)) => {
                 // The repo serves a different key than the pinned one: hostile.
                 let _ = repo::quarantine(
@@ -3119,6 +3352,27 @@ fn update_one_repo(
                 );
                 println!("{}", ui::red(&format!("  GPG: {m}")));
                 println!("{}", ui::red(&format!("  '{}' has been FROZEN (possible tampering).", r.name)));
+                out.hard_frozen.push(r.name.clone());
+                return false;
+            }
+            Err(gpg::ImportError::KeyMismatch(m)) => {
+                // The repo serves a key other than the one key= names.
+                let _ = repo::quarantine(
+                    r,
+                    &cfg.cache_dir,
+                    &cfg.state_dir,
+                    repo::QuarantineKind::Hard,
+                    &format!("GPG key does not match key=: {m}"),
+                );
+                println!("{}", ui::red(&format!("  GPG: {m}")));
+                println!("{}", ui::red(&format!("  '{}' has been FROZEN.", r.name)));
+                println!(
+                    "  {}",
+                    ui::dim(&format!(
+                        "after fixing key=, lift it with `slacker trust-repo {}`; the next update checks the key against key= again.",
+                        r.name
+                    ))
+                );
                 out.hard_frozen.push(r.name.clone());
                 return false;
             }
@@ -3135,13 +3389,46 @@ fn update_one_repo(
                 println!("  {}", ui::dim(&format!("GPG: key unavailable ({m}) — using md5")));
             }
         }
-        match gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir) {
+        // A repo with a pinned key has shown it signs its lists. A signature
+        // that is missing, or there but not verifiable (expired or revoked key,
+        // no public key), then means the repo is not used, as with verify=gpg,
+        // instead of going on with md5.
+        let pinned_key = !gpg::pinned(&cfg.state_dir, &r.name).is_empty();
+        let verdict = if sha512 {
+            verify_repo_lists(cfg, r)
+        } else {
+            gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir)
+        };
+        match verdict {
             Ok(gpg::Verify::Good(signer)) => {
                 println!("  {}", ui::green(&format!("GPG: good signature ({signer})")))
             }
             Ok(gpg::Verify::NoSignature) => {
                 if requires_gpg {
                     println!("{}", ui::red("  GPG: required signature is missing — this repo will NOT be used."));
+                    repo::invalidate_metadata(r, &cfg.cache_dir);
+                    out.failed_verify.push(r.name.clone());
+                    return false;
+                }
+                if pinned_key {
+                    // It signed before (its key is pinned): an unsigned list now
+                    // could be anyone's, packages and md5s included.
+                    // A repo that ships only CHECKSUMS.sha512 is named by it.
+                    let only512 = !repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS).exists()
+                        && repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS_SHA512).exists();
+                    let (sig, relax) = if only512 {
+                        ("CHECKSUMS.sha512.asc", "verify=sha")
+                    } else {
+                        ("CHECKSUMS.md5.asc", "verify=md5")
+                    };
+                    println!(
+                        "{}",
+                        ui::red(&format!("  GPG: this repo has a pinned key but its list is not signed (no {sig}) — this repo will NOT be used."))
+                    );
+                    println!(
+                        "  {}",
+                        ui::dim(&format!("if its publisher stopped signing on purpose, add {relax} to its line in the repos file (at your own risk)"))
+                    );
                     repo::invalidate_metadata(r, &cfg.cache_dir);
                     out.failed_verify.push(r.name.clone());
                     return false;
@@ -3163,7 +3450,7 @@ fn update_one_repo(
                 return false;
             }
             Ok(gpg::Verify::Unverifiable(m)) => {
-                if requires_gpg {
+                if requires_gpg || pinned_key {
                     println!("{}", ui::red(&format!("  GPG: {m} — this repo will NOT be used.")));
                     repo::invalidate_metadata(r, &cfg.cache_dir);
                     out.failed_verify.push(r.name.clone());
@@ -3273,17 +3560,31 @@ fn vet_repo(cfg: &Config, r: &config::Repo) -> Vec<String> {
     //    against a key we can pin. md5 alone is integrity, not authenticity.
     if policy.wants(config::Check::Gpg) {
         let asc = repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS_ASC);
-        if !asc.exists() {
+        let asc512 = repo::meta_path(r, &cfg.cache_dir, repo::CHECKSUMS_SHA512_ASC);
+        if !asc.exists() && !asc512.exists() {
             issues.push(
-                "ships no GPG signature (CHECKSUMS.md5.asc) — packages cannot be authenticated \
+                "ships no GPG signature (CHECKSUMS.md5.asc or CHECKSUMS.sha512.asc) — packages cannot be authenticated \
                  (set verify=md5 on this repo if you accept md5-only integrity)"
                     .into(),
             );
         } else {
-            if let Err(e) = gpg::import_key(r, &cfg.state_dir) {
-                issues.push(format!("GPG key problem: {}", e.message()));
+            match gpg::import_key(r, &cfg.state_dir) {
+                // First contact: show what was pinned, as update does, since
+                // the next update finds it pinned and says nothing.
+                Ok(gpg::ImportOutcome::NewlyPinned(fpr)) => {
+                    println!("  {}", ui::green("GPG: pinned key (first contact)"));
+                    println!("    {}", ui::white(&format!("fingerprint: {fpr}")));
+                    println!("    {}", ui::yellow("verify this matches the repo's published key"));
+                }
+                Ok(gpg::ImportOutcome::Replaced(old, new)) => {
+                    println!("  {}", ui::green("GPG: key replaced as key= says"));
+                    println!("    {}", ui::white(&format!("old: {old}")));
+                    println!("    {}", ui::white(&format!("new: {new}")));
+                }
+                Ok(gpg::ImportOutcome::AlreadyTrusted) => {}
+                Err(e) => issues.push(format!("GPG key problem: {}", e.message())),
             }
-            match gpg::verify_checksums(r, &cfg.cache_dir, &cfg.state_dir) {
+            match verify_repo_lists(cfg, r) {
                 Ok(gpg::Verify::Good(_)) => {}
                 Ok(gpg::Verify::NoSignature) => {
                     issues.push("signature file is present but empty or unreadable".into())
@@ -3371,6 +3672,12 @@ fn reload_repo(cfg: &Config, name: &str) -> Result<config::Repo, String> {
         .repo_by_name(name)
         .cloned()
         .ok_or_else(|| format!("internal: repo '{name}' not found after writing config"))
+}
+
+/// An installed build's source with its priority, `_lngn (79)`, as the
+/// "kept" table and the dependency tables show it.
+pub(crate) fn installed_source(db: &PkgDb, tag_prios: &[config::TagPriority], inst: &pkg::PkgId) -> String {
+    format!("{} ({})", installed_source_label(inst), priority_display(db.installed_priority(inst, tag_prios)))
 }
 
 /// The source label for an INSTALLED build: its build tag, or `official` for a
@@ -3732,12 +4039,12 @@ mod selection_tests {
         use super::{requires_privilege, Cmd};
         // read-only commands are free
         assert!(!requires_privilege(&Cmd::Search { partial: false, exact: false, pattern: "x".into() }));
-        assert!(!requires_privilege(&Cmd::Info { name: "x".into() }));
+        assert!(!requires_privilege(&Cmd::Info { name: "x".into(), tree: false, rdeps: false }));
         assert!(!requires_privilege(&Cmd::CheckUpdates));
         assert!(!requires_privilege(&Cmd::ShowChangelog { repo: None }));
         assert!(!requires_privilege(&Cmd::FileSearch { filename: "x".into() }));
         // mutating / cache-writing commands need root
-        assert!(requires_privilege(&Cmd::Update { mode: None }));
+        assert!(requires_privilege(&Cmd::Update { mode: None, force: false }));
         assert!(requires_privilege(&Cmd::UpgradeAll));
         assert!(requires_privilege(&Cmd::CleanCache { repos: vec![] }));
         assert!(requires_privilege(&Cmd::Frozen { names: vec![] }));
@@ -3775,6 +4082,7 @@ mod collect_tests {
             description: String::new(),
             md5: None,
             sha: None,
+            sha512: None,
             required: Vec::new(),
             conflicts: Vec::new(),
             suggests: String::new(),

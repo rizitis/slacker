@@ -73,7 +73,9 @@ _slacker() {
     if [[ $PREFIX == -* ]]; then
         local -a flags; flags=( $gflags )
         case $sub in
+        (update) flags+=( '--force' ) ;;
         (search) flags+=( '--partial' '--exact' ) ;;
+        (info) flags+=( '--tree' '--rdeps' ) ;;
         (download) flags+=( '-o' '--output' ) ;;
         (history) flags+=( '--last' '--since' '--installed' '--removed' '--upgraded' ) ;;
         esac

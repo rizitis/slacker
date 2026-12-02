@@ -71,7 +71,7 @@ slacker upgrade-all
 | [Quick Start](https://forge.slackware.nl/rizitis/slacker/wiki/Quick-Start) | first-time setup, step by step |
 | [Configuration](https://forge.slackware.nl/rizitis/slacker/wiki/Configuration) | `slacker.conf`, `mirrors`, `repos`, `blacklist` |
 | [Repositories and Priority](https://forge.slackware.nl/rizitis/slacker/wiki/Repositories-and-Priority) | the priority model, `subtree`, pins, `@` selectors |
-| [Commands](https://forge.slackware.nl/rizitis/slacker/wiki/Commands) | full reference for all 40 actions |
+| [Commands](https://forge.slackware.nl/rizitis/slacker/wiki/Commands) | full reference for all 42 actions |
 | [Common Workflows](https://forge.slackware.nl/rizitis/slacker/wiki/Common-Workflows) | the recipes you will actually use |
 | [Distribution Upgrade](https://forge.slackware.nl/rizitis/slacker/wiki/Distribution-Upgrade) | `upgrade-dist` - moving to a new Slackware release |
 | [Package History](https://forge.slackware.nl/rizitis/slacker/wiki/Package-History) | the `history` command |
@@ -144,10 +144,22 @@ report what you find:
   and your **Rust version** (`rustc --version`).
 - **Ideas are welcome too** - thanks to the fluid `0.x` model, a strong idea can
   genuinely make it into the codebase.
-  
-- If you can code, PRs are more than welcome. Help from AI assistants is also welcome, but a PR directly from an AI is not.
-- NOTE: That this project it cannot succeed if it remains the work of one person, no matter how well-made it is.
-  So do it, try slacker, and if you like it get involved, take project and make it better...
+- If you can code, PRs are more than welcome.
+- NOTE: This project cannot succeed if it remains the work of one person, no matter how well-made it is.
+  So do it, try slacker, and if you like it get involved, take the project and make it better...
+
+**Before you write code, read these:**
+
+| | |
+|---|---|
+| [Contributing](https://forge.slackware.nl/rizitis/slacker/wiki/Contributing) | how the code is organised, the principles to keep, how a change is made |
+| [Building and Releasing](https://forge.slackware.nl/rizitis/slacker/wiki/Building-and-Releasing) | build, test, update dependencies, freeze a release |
+| [`slacker-cli/ARCHITECTURE.md`](./slacker-cli/ARCHITECTURE.md) | the full map of the code, its rules and what was already decided |
+| [`slacker-cli/WORKING-WITH-AI.md`](./slacker-cli/WORKING-WITH-AI.md) | how to work on slacker with an AI assistant |
+
+> **AI assistants:** help from them is welcome, but a pull request (or issue, or
+> comment) made directly by an AI is not. Pull requests come from people, who
+> have read and tested every line. Please respect this.
 
 > **Note:** GitHub repository is a **read-only mirror**. Development happens  
 >
@@ -195,16 +207,3 @@ Code and binaries of slacker are not covered by any slacker Service Level Agreem
 **Slackware** is a registered trademark of **Patrick J. Volkerding** and **Linux** is a registered trademark of **Linus Torvalds**.<br>
 
 **Use slacker at your own risk**
-
-
-
-
-
-
-
-
-
-
-
-
-
