@@ -134,6 +134,23 @@ They would be needed or  to be more precise, it would make sense if the dependen
 
 ---
 
+## Chat
+
+slacker has a Matrix room and a Discord channel: questions, bug reports, ideas.
+
+**Matrix**
+- Room: `#slacker:slackware.nl`
+- Web: https://element.slackware.nl/#/room/#slacker:slackware.nl
+- Any Matrix client: https://matrix.to/#/#slacker:slackware.nl
+
+The Matrix room is public and the history is readable without joining.
+
+**Discord**
+- Server: Slackware Linux Community
+- Invite: https://discord.gg/EbzzdxK9mG
+
+---
+
 ## Contributing
 
 If you run **slackware-current** (always up to date), you can build slacker from source or install the binary provided in every release, use it, and
