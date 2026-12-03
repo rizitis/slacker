@@ -1,3 +1,14 @@
+- Note:
+    - slacker has a Matrix room and a Discord channel: questions, bug reports, ideas.
+      - **Matrix**
+        - Room: `#slacker:slackware.nl`
+        - Web: https://element.slackware.nl/#/room/#slacker:slackware.nl
+        - Any Matrix client: https://matrix.to/#/#slacker:slackware.nl
+        The Matrix room is public and the history is readable.
+      - **Discord**
+        - Server: Slackware Linux Community
+        - Invite: https://discord.gg/EbzzdxK9mG
+
 - Update: slacker-cli
     - Fix: --dry-run was ignored by update and update gpg, which fetched metadata
       and pinned keys for real; now they only show what they would do
@@ -12,6 +23,7 @@
     - Update mirrors: Add FINLAND mirror
 - Update slacker-gui, slacker-flatpak:
     - pin-project-lite 0.2.18 (yanked) -> 0.2.19
+- Update: wiki and man pages
 ---
 
 Version Beta 0.14.4
