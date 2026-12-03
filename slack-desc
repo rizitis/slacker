@@ -11,8 +11,8 @@ slacker:                                         |   +-------------------+   |
 slacker: A Slackware package manager in          |   | +=======+         |   |
 slacker: Rust with full slackpkg action          |   | H +-----H-----+   |   |
 slacker: parity plus slackpkg+ multi-repo        |   | H | +===+     |   |   |
-slacker: priority resolution.                    |   | H | H~+++++~  |   |   |
-slacker:                                         |   | H | +===+     |   |   |
+slacker: priority resolution,optional a nice gui.|   | H | H~+++++~  |   |   |
+slacker: Also slacker-flatpak as separate pkg.   |   | H | +===+     |   |   |
 slacker: Wiki:                                   |   | H +-----------+   |   |
 slacker: forge.slackware.nl/rizitis/slacker/wiki |   | +=======+         |   |
 slacker: HomePage:                               |   +---------H---------+   |

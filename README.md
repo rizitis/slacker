@@ -117,9 +117,26 @@ runs the slacker binary, reads what slacker prints, and lays it out.
 1. Explore to flathub and more remotes
 2. search, install, remove, run flatpaks
 
+![slacker-flatpak](./slacker-flatpak/slacker-flatpak.png)
+
+-  **Gaming**: set up gaming on Slackware **without multilib**, from one place.
+   Add Flathub and NVIDIA's GeForce NOW remote with one click, install Steam,
+   Heroic, Lutris, Bottles, ProtonPlus, RetroArch and more, check the NVIDIA GL
+   extensions and the MangoHud and gamescope Vulkan layers, and see what your
+   system still needs (`/dev/uinput`, `vm.max_map_count`).
+   The launchers bring their 32-bit libraries as Flatpak runtime extensions, not
+   from Slackware.
+   
+   ![slacker-flatpak](./slacker-flatpak/gaming.png)
+   
+   ![slacker-flatpak](./slacker-flatpak/nvidia.png)
+
+Every change is a plain `flatpak` command, shown before it runs; flatpak asks
+its own `[Y/n]`. See [Slacker Flatpak](https://forge.slackware.nl/rizitis/slacker/wiki/Slacker-Flatpak) in the wiki.
+
 <!-- αυτή η γραμμή δεν φαίνεται  ![repos](./slacker-gui/dev-docs/slacker-2.png) -->
 
-![slacker-flatpak](./slacker-flatpak/slacker-flatpak.png)
+
 ---
 
 ---

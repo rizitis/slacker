@@ -13,6 +13,7 @@ mod catalog;
 mod install_tests;
 mod checks;
 mod commands;
+mod gaming;
 mod parse;
 mod pty;
 mod runner;

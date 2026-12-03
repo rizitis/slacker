@@ -8,7 +8,9 @@
       - **Discord**
         - Server: Slackware Linux Community
         - Invite: https://discord.gg/EbzzdxK9mG
-
+- Update:slacker-flatpak
+    - Νew Gaming view: add Flathub, Flathub Beta and GeForce NOW for your user, install
+      Steam,Heroic, Lutris, Bottles, Proton tools and more, check NVIDIA GL and Vulkan layers(MangoHud, gamescope), no multilib needed.
 - Update: slacker-cli
     - Fix: --dry-run was ignored by update and update gpg, which fetched metadata
       and pinned keys for real; now they only show what they would do
