@@ -60,6 +60,8 @@
   σταθερά `.flatpakrepo` της όψης Gaming, με επιβεβαίωση και την εντολή μπροστά
   στον χρήστη. Ποτέ από διεύθυνση που δίνει ο χρήστης ή σελίδα.)
 - Δεν βάζει αυτόματες ενημερώσεις ή timers. Οι ενημερώσεις γίνονται μόνο όταν τις ζητήσει ο χρήστης.
+  (Από 2026-12-03 ο **έλεγχος** για ενημερώσεις γίνεται μόνος του, ενότητα 12·
+  η ενημέρωση όχι.)
 - Δεν εισάγει νέες μεταβλητές περιβάλλοντος ή ρυθμίσεις χωρίς να συμφωνήσουμε πρώτα.
 - Δεν αλλάζει τίποτα στο σύστημα Slackware (sysctl, udev, modules). Η όψη
   Gaming μόνο διαβάζει και δείχνει εντολές.
@@ -117,6 +119,25 @@
 - **`XDG_DATA_DIRS`.** Αν λείπουν τα `exports/share`, το flatpak το λέει και οι
   εφαρμογές δεν φαίνονται στο μενού. Το GUI δείχνει την προειδοποίηση. Δεν
   αλλάζει αρχεία του συστήματος για να το διορθώσει.
+  - **(2026-12-04) Ελέγχθηκε στο σύστημα του r-tz:** στο session του desktop
+    το `XDG_DATA_DIRS` είναι **κενό**, άρα οι flatpak εφαρμογές δεν μπαίνουν στο
+    μενού. Χωρίς systemd δεν υπάρχει ο environment generator του flatpak· το
+    κενό το έχει κάθε χρήστης πακέτου flatpak στο Slackware.
+  - Το `pam_env` υπάρχει στο PAM (`auth required pam_env.so` στο
+    `system-auth`, χωρίς `conffile=`, και δικό του στα `sddm-autologin`,
+    `plasmalogin-autologin`). Άρα μία γραμμή στο `/etc/security/pam_env.conf`
+    (`XDG_DATA_DIRS DEFAULT=@{HOME}/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share`)
+    θα το έλυνε για όλους. **Δεν δοκιμάστηκε.** Ο r-tz δεν θέλει να πειράξει
+    το σύστημα· το slacker-flatpak επίσης δεν το κάνει (απόφαση 2026-11-15).
+  - **Απόφαση r-tz (2026-12-04): οδηγίες για τους νέους** που περιμένουν να
+    κάνουν κλικ στο μενού. Η προειδοποίηση του Overview λέει ότι οι
+    εφαρμογές τρέχουν κανονικά (Open, `flatpak run`), γιατί λείπουν από το
+    μενού, τη λύση μόνο για τον χρήστη στο Plasma (αρχείο στο
+    `~/.config/plasma-workspace/env/` με `. /etc/profile.d/flatpak.sh`), και
+    παραπέμπει στο wiki. Στο wiki νέα ενότητα «Applications not in the menu»
+    με τρεις λύσεις (Plasma για τον χρήστη, `pam_env.conf` για όλους με ρητή
+    σημείωση ότι αλλάζει ρύθμιση του συστήματος, `.xinitrc`/session script).
+  - Ανοιχτό: αν η προειδοποίηση θα μετράει στο banner (τώρα μετράει).
 - **Χωρίς systemd** δεν υπάρχουν οι αυτόματες ενημερώσεις που έχουν άλλες
   διανομές. Αυτό είναι σύμφωνο με το ότι οι ενημερώσεις γίνονται μόνο όταν τις ζητήσει ο χρήστης.
 - **Διπλές εγκαταστάσεις** (η περίπτωση του Sober): η ίδια εφαρμογή σε user και
@@ -264,7 +285,7 @@ slacker-flatpak/
   appstream διαβάζονται απευθείας από τον δίσκο.
 - **Σελίδα εφαρμογής** (κλικ σε κάρτα ή γραμμή): εικονίδιο, όνομα, περιγραφή,
   ID, branch, remote. Αν είναι εγκατεστημένη, μία γραμμή ανά εγκατάσταση με
-  Open και Uninstall. Αν όχι, Install (το ίδιο παράθυρο εγκατάστασης με την
+  Open και Uninstall (και Reinstall από 2026-12-03, ενότητα 12). Αν όχι, Install (το ίδιο παράθυρο εγκατάστασης με την
   0.4). Από κάτω ό,τι λέει το flatpak (`info` και δικαιώματα, ή `remote-info`).
 - **Installed**: εφαρμογές ανά εγκατάσταση, με Open σε κάθε γραμμή. Τα
   runtimes κρυμμένα, με διακόπτη «Show runtimes» (όχι αποθηκευμένος). Remove
@@ -339,9 +360,9 @@ slacker-flatpak/
 
 - **Update ανά εφαρμογή**: κάθε γραμμή στο Updates έχει «Update…», που τρέχει
   `flatpak update --user|--system ID//BRANCH` στο παράθυρο συναλλαγής, με το
-  `[Y/n]`. Το «Update…» ολόκληρης εγκατάστασης μένει. Μετά από κάθε αλλαγή η
+  `[Y/n]`. Το «Update…» ολόκληρης εγκατάστασης μένει. ~~Μετά από κάθε αλλαγή η
   λίστα γυρίζει στο «Not checked yet», όπως πριν· δεν γίνεται αυτόματος έλεγχος
-  (θέλει δίκτυο).
+  (θέλει δίκτυο).~~ (άλλαξε 2026-12-03: αυτόματος έλεγχος, ενότητα 12.)
 - **End of life**: το `flatpak list` διαβάζεται με τη στήλη `options`, όπου το
   flatpak γράφει `eol=ΛΟΓΟΣ` στο install ή update. Overview: ομάδα «End of
   life» με τον λόγο, και για runtime ποιες εφαρμογές το χρησιμοποιούν.
@@ -390,7 +411,8 @@ slacker-flatpak/
   το wheel είναι του upstream (`privileged_group=wheel`), ο helper είναι ενεργός,
   `systemd=disabled`. Το upstream εγκαθιστά `/etc/profile.d/flatpak.sh` για το
   `XDG_DATA_DIRS`, που διαβάζεται μόνο σε login shell· πιθανότατα γι' αυτό λείπει
-  σε session που ξεκινά από display manager (εκτίμηση).
+  σε session που ξεκινά από display manager (εκτίμηση· 2026-12-04 φάνηκε κενό
+  στο session του r-tz, ενότητα 4).
 
 ---
 
@@ -453,7 +475,8 @@ extensions του Flatpak (Compat.i386, GL32), όχι από το σύστημα
    - Αλλιώς, με το remote ενεργό στο user: **Install…** → το ίδιο παράθυρο
      εγκατάστασης με το Explore (`remote-info`, μετά `[Y/n]` του flatpak).
    - Χωρίς remote: ετικέτα «needs the … remote (step 1)».
-   - Κλικ στη γραμμή ανοίγει τη σελίδα εφαρμογής, όταν ο κατάλογος την έχει.
+   - Κλικ στη γραμμή ανοίγει τη σελίδα εφαρμογής, όταν ο κατάλογος την έχει
+     (άλλαξε στον δεύτερο γύρο: εγκατεστημένη ανοίγει πάντα).
 3. **Graphics**:
    - NVIDIA: διαβάζεται το `/sys/module/nvidia/version`. Για `580.126.09`
      ελέγχονται τα `org.freedesktop.Platform.GL.nvidia-580-126-09//1.4` και
@@ -461,6 +484,7 @@ extensions του Flatpak (Compat.i386, GL32), όχι από το σύστημα
      παράθυρο συναλλαγής. Χωρίς NVIDIA: «AMD και Intel έχουν Mesa από το runtime».
    - Vulkan layers MangoHud και gamescope, για κάθε branch του
      `org.freedesktop.Platform` στο user. Αν δεν υπάρχει Platform ακόμα, το λέει.
+     (Άλλαξε στον δεύτερο γύρο: μόνο τα branches των εγκατεστημένων launchers.)
 4. **Your system** (μόνο ανάγνωση, εντολές μόνο ως κείμενο):
    - `/dev/uinput`: εγγράψιμο από τον χρήστη (`access(W_OK)`), μη εγγράψιμο
      (σύνδεσμος στο ValveSoftware/steam-devices) ή απών (`modprobe uinput` ως root).
@@ -520,6 +544,11 @@ extensions του Flatpak (Compat.i386, GL32), όχι από το σύστημα
 - Χωρίς δίκτυο το παράθυρο ανοίγει κανονικά· τα λάθη των remotes φαίνονται στο
   Updates («Messages from flatpak»), το banner δεν τα μετράει.
 - Το Add/Enable/Remove remote και το Refresh **δεν** ξαναελέγχουν μόνα τους.
+
+Επίσης 2026-12-03: στο παράθυρο εγκατάστασης (κοινό με το Explore), κάτω από
+τις επιλογές user/system-wide, η γραμμή «Your user's Flatpak is the usual
+choice. System-wide only if other users of this computer should have it too;
+its remotes must be set up there.» (απόφαση r-tz).
 
 **Γνωστό όριο (προϋπήρχε):** αν το runtime υπάρχει σε δύο remotes του user, το
 flatpak ρωτάει «Which do you want to install (0 to abort)? [0-2]», που το

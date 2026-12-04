@@ -1657,8 +1657,12 @@ fn warnings(d: &Data) -> Vec<(String, String)> {
         w.push((
             "Not on XDG_DATA_DIRS".into(),
             format!(
-                "{}\nFlatpak applications from here may not show in the desktop menus. \
-                 /etc/profile.d/flatpak.sh adds them, but only for login shells.",
+                "{}\nFlatpak applications from here may not show in the desktop menus. They still run: \
+                 Open in this window, or flatpak run in a terminal. /etc/profile.d/flatpak.sh adds these \
+                 folders, but only login shells read it, and a session started by a display manager or \
+                 startx may not be one. For your user in Plasma: a file in ~/.config/plasma-workspace/env/ \
+                 with the line . /etc/profile.d/flatpak.sh, then log in again. For every user and desktop \
+                 (a PAM setting): the Slacker Flatpak page of the slacker wiki.",
                 list.join("\n")
             ),
         ));
