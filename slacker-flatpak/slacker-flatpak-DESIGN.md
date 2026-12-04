@@ -550,6 +550,25 @@ extensions του Flatpak (Compat.i386, GL32), όχι από το σύστημα
 choice. System-wide only if other users of this computer should have it too;
 its remotes must be set up there.» (απόφαση r-tz).
 
+### Zoom (2026-12-04, απόφαση r-tz)
+
+- Αντιγραφή του `slacker-gui/src/zoom.rs` (απόφαση: τα κοινά αντιγράφονται):
+  Ctrl με `+`/`-`/`0` και Ctrl με τη ροδέλα, βήμα 10%, 70% έως 250%,
+  αποθήκευση στο `~/.config/slacker-flatpak/zoom` (ενότητα 3.8 το προέβλεπε).
+  Toast με το νέο μέγεθος.
+- Διαφορά από το slacker-gui: το libadwaita καρφώνει σε pt τα `.heading`,
+  `.caption`, `.title-*`, οπότε με μόνο το `font-size` του παραθύρου αυτά
+  έμεναν ίδια (το είδαμε στο sandbox: κάρτες, banner, μετρητές). Το
+  slacker-gui τα έχει ως λόγους στο `style.css`· το slacker-flatpak δεν έχει
+  stylesheet, οπότε οι ίδιοι λόγοι φορτώνονται **μόνο όταν το zoom δεν είναι
+  100%**. Στο 100% δεν φορτώνεται τίποτα: ελέγχθηκε pixel προς pixel ότι
+  Explore, Installed, Updates, Gaming είναι ίδια με πριν (εκτός από τον αριθμό
+  του Updates, που άλλαξε από τον αυτόματο έλεγχο).
+- Ελέγχθηκε στο 120% και 150%: όλες οι όψεις, Overview, σελίδα εφαρμογής,
+  παράθυρο συναλλαγής. Όριο: οι κάρτες του Explore και τα εικονίδια έχουν
+  σταθερό μέγεθος, οπότε τα μεγάλα ονόματα κόβονται νωρίτερα· οι γραμμές με
+  εντολές (monospace) σπάνε σε περισσότερες γραμμές.
+
 **Γνωστό όριο (προϋπήρχε):** αν το runtime υπάρχει σε δύο remotes του user, το
 flatpak ρωτάει «Which do you want to install (0 to abort)? [0-2]», που το
 παράθυρο συναλλαγής δεν απαντά (μόνο Stop). Το είδαμε στη δοκιμή με δύο remotes

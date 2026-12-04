@@ -25,6 +25,7 @@ use crate::catalog::{self, Catalog, Entry};
 use crate::checks::{self, Helper};
 use crate::commands::{self, Inst};
 use crate::gaming;
+use crate::zoom;
 use crate::parse::{self, appstream::GROUPS, list::Item, remotes::Remote, search::Hit, updates::Update};
 use crate::runner;
 use crate::txn;
@@ -316,6 +317,25 @@ pub fn build(app: &adw::Application) {
     {
         let ui2 = ui.clone();
         ui.banner.connect_button_clicked(move |_| show_overview(&ui2));
+    }
+    // Ctrl with the wheel, or with +, - and 0, scales the windows (as in
+    // slacker-gui). The new size is said in a toast, so the way back to the
+    // desktop's own size is visible.
+    {
+        let announce = {
+            let ui2 = ui.clone();
+            move |percent: i32| {
+                toast(
+                    &ui2,
+                    &match percent {
+                        100 => "Font size: the desktop's own".to_string(),
+                        p => format!("Font size: {p}% of the desktop's (Ctrl+0 resets)"),
+                    },
+                );
+            }
+        };
+        zoom::install_actions(app, announce.clone());
+        zoom::attach(&window, announce);
     }
     {
         let ui2 = ui.clone();

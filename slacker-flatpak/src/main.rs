@@ -19,6 +19,7 @@ mod pty;
 mod runner;
 mod txn;
 mod window;
+mod zoom;
 
 use adw::prelude::*;
 use gtk::glib;
@@ -50,6 +51,9 @@ fn main() -> glib::ExitCode {
         // The icon installed under data/icons; the window manager and the
         // task bar take it from here.
         gtk::Window::set_default_icon_name(APP_ID);
+        if let Some(display) = gtk::gdk::Display::default() {
+            zoom::init(&display);
+        }
     });
     app.connect_activate(window::build);
     app.run()
