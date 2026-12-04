@@ -30,7 +30,7 @@ GUI_SRC="$ROOT/slacker-gui"
 FLATPAK_SRC="$ROOT/slacker-flatpak"
 GENERATOR="slacker-vendor-generate.py"
 
-readonly SCRIPT_DIR ROOT VENDORS_DIR CLI_SRC GUI_SRC GENERATOR
+readonly SCRIPT_DIR ROOT VENDORS_DIR CLI_SRC GUI_SRC FLATPAK_SRC GENERATOR
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -74,7 +74,7 @@ main() {
     cd "$SCRIPT_DIR" || exit 1
     clean_vendors_dir
 
-    local cli_ver gui_ver
+    local cli_ver gui_ver flatpak_ver
     cli_ver="$(crate_version "$CLI_SRC")"
     gui_ver="$(crate_version "$GUI_SRC")"
     flatpak_ver="$(crate_version "$FLATPAK_SRC")"

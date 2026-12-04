@@ -1,6 +1,7 @@
 #!/bin/bash
 
 # offline build using vendor.tar.gz
+# Runs from scripts/; the sources are in the parent directory.
 # NOTE: verify.py crates is online here, in future verify must be skipped
 # or do it before builds, for now its ok, I m happy.
 
@@ -8,7 +9,7 @@ read -rp "NET = ON/OFF (choose): " NET
 NET=$(echo "$NET" | tr '[:lower:]' '[:upper:]')
 
 while [[ "$NET" != "ON" && "$NET" != "OFF" ]]; do
-    echo "Choose only ON or OFF (NOTE: OFF skips crates verification). "
+    echo "Choose only ON or OFF (NOTE: OFF skips crates verification and check-msrv). "
     read -rp "NET = ON/OFF (choose): " NET
     NET=$(echo "$NET" | tr '[:lower:]' '[:upper:]')
 done
@@ -30,6 +31,9 @@ VERSION3=$(awk -F'"' '/^version/ {print $2; exit}' "$FLATPAK_SRC"/Cargo.toml)
 BUILD=${BUILD:-1}
 TAG=${TAG:-_FRG}
 PKGTYPE=${PKGTYPE:-txz}
+# GUI=no / FLATPAK=no skip building slacker-gui / slacker-flatpak
+GUI=${GUI:-${gui:-yes}}
+FLATPAK=${FLATPAK:-${flatpak:-yes}}
 
 if [ -z "$ARCH" ]; then
   case "$( uname -m )" in
@@ -54,11 +58,18 @@ if [ "$ARCH" = "i686" ]; then
 elif [ "$ARCH" = "x86_64" ]; then
   SLKCFLAGS="-O2 -march=x86-64 -mtune=generic -fPIC"
   LIBDIRSUFFIX="64"
+elif [ "$ARCH" = "aarch64" ]; then
+  SLKCFLAGS="-O2 -march=armv8-a -mtune=generic -fPIC"
+  LIBDIRSUFFIX="64"
 else
   SLKCFLAGS="-O2"
   LIBDIRSUFFIX=""
 fi
 
+# ---------------------------------------------------- #
+# BUILD CHECKS
+# -----------------------------------------------------#
+echo "BUILD CHECKS...................."
 # yes needed.
 echo "=============================================================="
 cat /etc/slackware-version
@@ -67,24 +78,38 @@ cat /etc/os-release
 echo "=============================================================="
 
 while true; do
-    read -p "Θέλεις να συνεχίσεις; [Y/n]: " answer
+    read -p "Keep going?; [Y/n]: " answer
 
     case "$answer" in
         ""|y|Y|yes|Yes|YES)
-            echo "Συνεχίζουμε..."
+            echo "Continuing..."
             break
             ;;
 
         n|N|no|No|NO)
-            echo "Τερματισμός."
+            echo "STOP."
             exit 1
             ;;
 
         *)
-            echo "Παρακαλώ απάντησε y/yes ή n/no."
+            echo "Answer: y/yes or n/no."
             ;;
     esac
 done
+
+# rust-version in each Cargo.toml must cover what its Cargo.lock needs.
+# check-msrv.sh runs `cargo metadata`, which needs the crate index (network),
+# so it runs only with NET=ON.
+if [[ "$NET" == "ON" ]] && [ -f "$CWD/check-msrv.sh" ]; then
+  if ! bash "$CWD/check-msrv.sh"; then
+    echo
+    echo "STOP: a rust-version in Cargo.toml is lower than its Cargo.lock needs."
+    echo "Raise it to the value shown above, then build again."
+    exit 1
+  fi
+else
+  echo "skip check-msrv checks"
+fi
 
 # Pick the right example configs for the running release (stable vs -current).
 DIR=stable
@@ -94,28 +119,26 @@ set -e
 
 rm -rf $PKG $TMP
 mkdir -p $TMP $PKG $OUTPUT
-cd $TMP
 
-cp -R $CLI_SRC/* .
-rm -rf target || true
+# Unpack one component's vendored crates into ./vendor and point cargo at it.
+# $1 = component (slacker-cli, slacker-gui, slacker-flatpak), $2 = its version
+setup_vendor() {
+  local name=$1 ver=$2
+  tar xvf "$VENDORS_DIR"/"$name"-"$ver".tar.gz --no-same-owner
+  tar xvf "$name"-vendor-"$ver"/"$name"-vendor-"$ver".tar.gz --no-same-owner
+  mkdir -p .cargo
+  cat "$name"-vendor-"$ver"/cargo-config.toml > .cargo/config.toml
+  cat "$name"-vendor-"$ver"/vendor.json > vendor.json
+  cp Cargo.lock "$name"-vendor-"$ver"/
 
-# build offline
-# extract pre-vendored sources and configure cargo to use them
-tar xvf "$VENDORS_DIR"/slacker-cli-"$VERSION".tar.gz --no-same-owner
-tar xvf slacker-cli-vendor-"$VERSION"/slacker-cli-vendor-"$VERSION".tar.gz --no-same-owner
-mkdir -p .cargo
-cat slacker-cli-vendor-"$VERSION"/cargo-config.toml > .cargo/config.toml
-cat slacker-cli-vendor-"$VERSION"/vendor.json > vendor.json
-cp Cargo.lock slacker-cli-vendor-"$VERSION"/
-
-if [[ "$NET" == "ON" ]]; then
+  if [[ "$NET" == "ON" ]]; then
     echo "Network is enabled"
-    python "$VERIFY" slacker-cli-vendor-"$VERSION"/ slacker-cli-vendor-"$VERSION"/slacker-cli-vendor-"$VERSION".tar.gz
-    mv slacker-cli-vendor-"$VERSION" vendor
-else
+    python3 "$VERIFY" "$name"-vendor-"$ver"/ "$name"-vendor-"$ver"/"$name"-vendor-"$ver".tar.gz
+  else
     echo "Network is disabled"
-    mv slacker-cli-vendor-"$VERSION" vendor
-fi
+  fi
+  mv "$name"-vendor-"$ver" vendor
+}
 
 # Normalize permissions in the freshly extracted source tree:
 #   directories        -> 755
@@ -141,23 +164,40 @@ fi
 # setuid/setgid file is caught and cleaned.
 #
 # Works the same as root or as a regular user, in a single pass.
-find . \( -type d          ! -perm 755 -exec chmod 00755 {} \; \) -o \
-       \( -type f   -perm /111 ! -perm 755 -exec chmod -f 755 {} + \) -o \
-       \( -type f ! -perm /111 ! -perm 644 -exec chmod -f 644 {} + \)
+fix_perms() {
+  find . \( -type d          ! -perm 755 -exec chmod 00755 {} \; \) -o \
+         \( -type f   -perm /111 ! -perm 755 -exec chmod -f 755 {} + \) -o \
+         \( -type f ! -perm /111 ! -perm 644 -exec chmod -f 644 {} + \)
+}
 
-# online + debug is what we need for developing.
-# NOTE: SLKCFLAGS only affect any C built by build scripts; the Rust code itself
-# is compiled by rustc for the host arch (i686 / x86_64) automatically.
 # Build ONCE: cargo-auditable embeds an SBOM and is a superset of `cargo build`,
 # so use it when present, otherwise fall back to a plain build (no double build).
-if command -v cargo-auditable >/dev/null 2>&1; then
-  CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo auditable build --offline --release
-else
-  CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo build --offline --release
-fi
+# --locked: fail if Cargo.lock does not match Cargo.toml.
+# --offline: only the vendored crates, never the network.
+# NOTE: SLKCFLAGS only affect any C built by build scripts; the Rust code itself
+# is compiled by rustc for the host arch automatically.
+build_and_test() {
+  if command -v cargo-auditable >/dev/null 2>&1; then
+    CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo auditable build --offline --release --locked
+  else
+    CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo build --offline --release --locked
+  fi
+  # same profile and CFLAGS as the build, so nothing is rebuilt
+  CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo test --offline --release --locked
+}
 
-# run tests
-cargo test
+# ---------------------------------------------------- #
+# SLACKER-CLI
+# -----------------------------------------------------#
+echo "SLACKER-CLI......................"
+mkdir -p $TMP/slacker-cli
+cd $TMP/slacker-cli
+cp -R $CLI_SRC/* .
+rm -rf target || true
+setup_vendor slacker-cli "$VERSION"
+chown -R root:root .
+fix_perms
+build_and_test
 
 # completion must list exactly the binary's subcommands
 sh contrib/check-completion-drift.sh target/release/slacker
@@ -170,14 +210,16 @@ bash contrib/check-yes-noninteractive.sh target/release/slacker
 mkdir -p $PKG/usr/bin
 install -m0755 target/release/slacker $PKG/usr/bin/slacker
 
-find $PKG | xargs file | grep -e "executable" -e "shared object" | grep ELF | cut -f 1 -d : | xargs strip --strip-unneeded 2> /dev/null
-
 # docs
 mkdir -p $PKG/usr/doc/$PRGNAM-$VERSION/CONF
 install -m0644 "$ROOT"/README.md "$ROOT"/NEWS $PKG/usr/doc/$PRGNAM-$VERSION/
 install -m0644 CONF/etc-slacker/"$DIR"/"$ARCH"/* $PKG/usr/doc/$PRGNAM-$VERSION/CONF/
+cat $CWD/slacker-vendor.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/slacker.SlackBuild
 
+# templates/ is not shipped: slacker creates it itself on first
+# `generate-template` (template.rs: create_dir_all).
 mkdir -p $PKG/etc/slacker/templates
+echo "https://forge.slackware.nl/rizitis/slacker/wiki/Templates" > $PKG/etc/slacker/templates/Templates-howto.txt
 for f in slacker.conf distro-upgrade.conf mirrors repos blacklist; do
   install -m0644 CONF/etc-slacker/"$DIR"/"$ARCH"/$f $PKG/etc/slacker/$f.new
 done
@@ -221,110 +263,130 @@ mkdir -p $PKG/usr/share/fish/vendor_completions.d
 install -m0644 contrib/slacker.fish \
   $PKG/usr/share/fish/vendor_completions.d/slacker.fish
 
-
-# --- GUI --- #
-cd "$TMP"
-rm -rf .*
-rm -rf *
-
+# ---------------------------------------------------- #
+# SLACKER-GUI
+# -----------------------------------------------------#
+if [ "$GUI" = "NO" ] || [ "$GUI" = "no" ]; then
+echo "SLACKER-GUI: skipped (GUI=$GUI)"
+else
+echo "SLACKER-GUI............"
+mkdir -p $TMP/slacker-gui
+cd $TMP/slacker-gui
 cp -R "$GUI_SRC"/* .
 rm -rf target || true
-
-tar xvf "$VENDORS_DIR"/slacker-gui-"$VERSION2".tar.gz --no-same-owner
-tar xvf slacker-gui-vendor-"$VERSION2"/slacker-gui-vendor-"$VERSION2".tar.gz --no-same-owner
-mkdir -p .cargo
-cat slacker-gui-vendor-"$VERSION2"/cargo-config.toml > .cargo/config.toml
-cat slacker-gui-vendor-"$VERSION2"/vendor.json > vendor.json
-cp Cargo.lock slacker-gui-vendor-"$VERSION2"/
-
-if [[ "$NET" == "ON" ]]; then
-    echo "Network is enabled"
-    python "$VERIFY" slacker-gui-vendor-"$VERSION2"/ slacker-gui-vendor-"$VERSION2"/slacker-gui-vendor-"$VERSION2".tar.gz
-    mv slacker-gui-vendor-"$VERSION2" vendor
-else
-    echo "Network is disabled"
-    mv slacker-gui-vendor-"$VERSION2" vendor
-fi
-
-find . \( -type d          ! -perm 755 -exec chmod 00755 {} \; \) -o \
-       \( -type f   -perm /111 ! -perm 755 -exec chmod -f 755 {} + \) -o \
-       \( -type f ! -perm /111 ! -perm 644 -exec chmod -f 644 {} + \)
-
-if command -v cargo-auditable >/dev/null 2>&1; then
-  CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo auditable build --offline --release
-else
-  CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo build --offline --release
-fi
-
-# run tests
-cargo test
+setup_vendor slacker-gui "$VERSION2"
+chown -R root:root .
+fix_perms
+build_and_test
 
 install -Dm755 target/release/slacker-gui $PKG/usr/bin/slacker-gui
 install -Dm644 data/nl.slackware.forge.rizitis.SlackerGui.desktop \
   $PKG/usr/share/applications/nl.slackware.forge.rizitis.SlackerGui.desktop
 install -Dm644 data/nl.slackware.forge.rizitis.slacker.policy \
   $PKG/usr/share/polkit-1/actions/nl.slackware.forge.rizitis.slacker.policy
-mkdir -p $PKG/usr/share/icons
+# install, not cp -a: cp -a would keep the owner of the source tree
+# (the user who unpacked it) and sbopkglint rejects uid/gid >= 1000.
+( cd data/icons && find hicolor -type f ) | while read -r f; do
+  install -Dm644 -o root -g root data/icons/"$f" $PKG/usr/share/icons/"$f"
+done
+fi
+
+# ---------------------------------------------------- #
+# SLACKER-FLATPAK
+# ----------------------------------------------------- #
+if [ "$FLATPAK" = "NO" ] || [ "$FLATPAK" = "no" ]; then
+echo "SLACKER-FLATPAK: skipped (FLATPAK=$FLATPAK)"
+else
+echo "SLACKER-FLATPAK......................."
+mkdir -p $TMP/slacker-flatpak
+cd $TMP/slacker-flatpak
+cp -R "$FLATPAK_SRC"/* .
+rm -rf target || true
+setup_vendor slacker-flatpak "$VERSION3"
+chown -R root:root .
+fix_perms
+build_and_test
+
+install -Dm755 target/release/slacker-flatpak $PKG/usr/bin/slacker-flatpak
+
+install -Dm644 data/nl.slackware.forge.rizitis.SlackerFlatpak.desktop \
+  $PKG/usr/share/applications/nl.slackware.forge.rizitis.SlackerFlatpak.desktop
+
 # install, not cp -a: cp -a would keep the owner of the source tree
 # (the user who unpacked it) and sbopkglint rejects uid/gid >= 1000.
 ( cd data/icons && find hicolor -type f ) | while read -r f; do
   install -Dm644 -o root -g root data/icons/"$f" $PKG/usr/share/icons/"$f"
 done
 
-
-# --- FLATPAK --- #
-
-cd "$TMP"
-rm -rf .*
-rm -rf *
-
-cp -R "$FLATPAK_SRC"/* .
-rm -rf target || true
-
-tar xvf "$VENDORS_DIR"/slacker-flatpak-"$VERSION3".tar.gz --no-same-owner
-tar xvf slacker-flatpak-vendor-"$VERSION3"/slacker-flatpak-vendor-"$VERSION3".tar.gz --no-same-owner
-mkdir -p .cargo
-cat slacker-flatpak-vendor-"$VERSION3"/cargo-config.toml > .cargo/config.toml
-cat slacker-flatpak-vendor-"$VERSION3"/vendor.json > vendor.json
-cp Cargo.lock slacker-flatpak-vendor-"$VERSION3"/
-
-if [[ "$NET" == "ON" ]]; then
-    echo "Network is enabled"
-    python "$VERIFY" slacker-flatpak-vendor-"$VERSION3"/ slacker-flatpak-vendor-"$VERSION3"/slacker-flatpak-vendor-"$VERSION3".tar.gz
-    mv slacker-flatpak-vendor-"$VERSION3" vendor
-else
-    echo "Network is disabled"
-    mv slacker-flatpak-vendor-"$VERSION3" vendor
+mkdir -p $PKG/usr/man/man1
+install -m0644 man/slacker-flatpak.1 $PKG/usr/man/man1/slacker-flatpak.1
+gzip -9 $PKG/usr/man/man1/slacker-flatpak.1
 fi
 
-find . \( -type d          ! -perm 755 -exec chmod 00755 {} \; \) -o \
-       \( -type f   -perm /111 ! -perm 755 -exec chmod -f 755 {} + \) -o \
-       \( -type f ! -perm /111 ! -perm 644 -exec chmod -f 644 {} + \)
+# ------------------------------------- #
+# PKG
+# ------------------------------------- #
+echo "PKG..............................."
 
-if command -v cargo-auditable >/dev/null 2>&1; then
-  CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo auditable build --offline --release
-else
-  CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo build --offline --release
-fi
+# All binaries are in now: strip them together.
+find $PKG | xargs file | grep -e "executable" -e "shared object" | grep ELF | cut -f 1 -d : | xargs strip --strip-unneeded 2> /dev/null
 
-# run tests
-cargo test
-
-install -Dm755 target/release/slacker-flatpak $PKG/usr/bin/slacker-flatpak
-
-# ___________ PKG ___________________ #
+# Whatever came from the source trees is owned by root.
+chown -R root:root $PKG/usr
 
 # Copy the slack-desc and a custom doinst.sh
 mkdir -p $PKG/install
-cat $CWD/slack-desc > $PKG/install/slack-desc
-cat $CWD/doinst.sh > $PKG/install/doinst.sh
-cat $CWD/slacker-vendor.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/slacker.SlackBuild
+cat $ROOT/slack-desc > $PKG/install/slack-desc
+cat $ROOT/doinst.sh > $PKG/install/doinst.sh
 
 cd $PKG
 /sbin/makepkg -l y -c n $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE
-#sleep 1
-sbopkglint $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE || true
+
+# ------------------------------------- #
+# PKG-CHECKS
+# ------------------------------------- #
+echo "PKG-CHECKS........................."
+if command -v sbopkglint >/dev/null 2>&1; then
+    sbopkglint $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE || true
+else
+    echo "skip cheks: sbopkglint not found."
+fi
 
 rm -rf /tmp/slacker_* /tmp/stockdb_test_*.db /tmp/stockdb_test_*.db.new /tmp/stockdb_test_*.txt
+echo "=============================================================="
+# login user, for cargo-audit and gpg signing
+ME=${SUDO_USER:-$(who -m | awk '{print $1}')}
+MEHOME=$(getent passwd "$ME" | cut -d: -f6)
 
-#gpg --detach-sign --armor $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE
+# audit the embedded dependency lists (cargo-auditable).
+# cargo audit fetches the advisory database, so it runs only with NET=ON.
+if [[ "$NET" != "ON" ]]; then
+  echo "skip audit: NET=OFF"
+elif command -v cargo-audit >/dev/null 2>&1; then
+  for b in slacker slacker-gui slacker-flatpak; do
+    [ -f "$PKG/usr/bin/$b" ] || continue
+    cargo audit bin "$PKG/usr/bin/$b" || echo "WARNING: cargo audit reported problems in $b"
+  done
+else
+  if [ -n "$ME" ] && [ "$ME" != root ] && [ -x "$MEHOME/.cargo/bin/cargo-audit" ]; then
+    for b in slacker slacker-gui slacker-flatpak; do
+      [ -f "$PKG/usr/bin/$b" ] || continue
+      su - "$ME" -c "'$MEHOME/.cargo/bin/cargo-audit' audit bin '$PKG/usr/bin/$b'" \
+        || echo "WARNING: cargo audit reported problems in $b"
+    done
+  else
+    echo "skip audit: cargo-audit not found for root or for the login user"
+  fi
+fi
+echo "=============================================================="
+PACK=$OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE
+
+if [ -z "$ME" ] || [ "$ME" = root ]; then
+  echo "skip gpg signing: no login user found"
+elif su - "$ME" -c "gpg --detach-sign --armor --output -" < "$PACK" > "$PACK.asc" \
+     && [ "$(head -n 1 "$PACK.asc")" = "-----BEGIN PGP SIGNATURE-----" ]; then
+  echo "signed as $ME: $PACK.asc"
+else
+  echo "gpg signing failed, removing $PACK.asc"
+  rm -f "$PACK.asc"
+fi
