@@ -1,0 +1,189 @@
+.TH SLACKER-FLATPAK 1 "December 2026" "slacker-flatpak 2.0.0" "User Commands"
+.SH NAME
+slacker-flatpak \- a window for the Flatpak applications on a Slackware system
+.SH SYNOPSIS
+.B slacker-flatpak
+.SH DESCRIPTION
+.B slacker-flatpak
+is a GTK4/libadwaita window for Flatpak on Slackware: browse what your remotes
+offer, install, open, update, reinstall and remove applications, for your user
+or system-wide, and set up gaming without multilib.
+.PP
+It holds no Flatpak logic of its own. Everything it shows comes from running
+.BR flatpak (1)
+and reading what it prints, or from the data flatpak itself keeps on disk;
+every change is made by
+.BR flatpak .
+Each page lists the exact commands it ran, so the same ones can be run in a
+terminal. If the window and the terminal disagree, the terminal is right.
+.PP
+No command it runs carries
+.BR \-y ,
+.BR \-\-assumeyes ,
+.BR \-\-noninteractive ,
+.BR \-\-no\-gpg\-verify " or " \-\-force .
+A change opens a window with flatpak's live output, and flatpak asks its own
+questions there
+.RB ( [Y/n] ),
+with
+.B Yes
+and
+.B No
+buttons.
+.PP
+It has no options of its own; GLib's
+.B \-\-help
+lists the few it adds. It changes nothing in slacker, in Slackware packages or in the Slackware system
+itself.
+.SH PRIVILEGES
+Run it as your normal user. It refuses to start as root: as root, "your user"
+would be root's own Flatpak, and the whole window would run privileged.
+.PP
+It never uses
+.BR sudo (8)
+or pkexec. Changes to your user's Flatpak
+.RI ( ~/.local/share/flatpak )
+need no privileges. Changes to the system\-wide Flatpak
+.RI ( /var/lib/flatpak )
+go through flatpak's system helper, and polkit decides whether a password is
+asked; a polkit authentication agent must be running in the session.
+.SH VIEWS
+.TP
+.B Explore
+Every application the enabled remotes offer, as tiles with icons, by category,
+with a search that filters as you type. Read from the appstream data flatpak
+keeps on disk; nothing is downloaded for it.
+.TP
+.B Installed
+Applications per installation, with
+.BR Open ;
+runtimes behind a switch, and
+.B Remove Unused
+.RB ( "flatpak uninstall \-\-unused" ).
+A row opens the application's page.
+.TP
+.B Updates
+Updates waiting, per installation. The check
+.RB ( "flatpak remote\-ls \-\-updates" ,
+read only, over the network) runs by itself when the window opens and after
+each change;
+.B Check for Updates
+runs it again. Nothing is updated without
+.BR Update... .
+.TP
+.B Gaming
+Setting up gaming without multilib: a
+.B Next step
+that names the one thing still needed; adding, enabling or removing Flathub,
+Flathub Beta and GeForce NOW for your user; game launchers and tools; the NVIDIA
+GL extensions for the running driver and the MangoHud and gamescope Vulkan
+layers; read\-only checks of
+.I /dev/uinput
+and
+.BR vm.max_map_count .
+.TP
+.BR Remotes " (main menu)"
+Every remote of both installations, disabled ones too, with a switch
+.RB ( "flatpak remote\-modify \-\-enable" | \-\-disable ).
+.TP
+.BR "Overview and Checks" " (main menu)"
+flatpak's version, the system helper, the installations, warnings worth a look,
+and
+.BR "flatpak repair \-\-dry\-run" ,
+which changes nothing.
+.PP
+An application's page shows its details, what flatpak says about it and the
+permissions it asks for, with
+.BR Install ,
+.BR Open ,
+.B Reinstall
+and
+.BR Uninstall .
+Reinstall removes the application first: if the install then fails, it stays
+removed and Install brings it back. Data in
+.I ~/.var/app
+is kept by Uninstall and Reinstall.
+.SH KEYS
+.TP
+.BR Ctrl+plus ", " Ctrl+minus
+Larger or smaller text, in steps of 10% (70% to 250%).
+.TP
+.B Ctrl+0
+Back to the desktop's own text size.
+.TP
+.B Ctrl + mouse wheel
+The same as Ctrl+plus and Ctrl+minus.
+.SH FILES
+.TP
+.I ~/.config/slacker\-flatpak/zoom
+The chosen text size, one number (percent). Written only when the size is
+changed; missing or unreadable means the desktop's own size.
+.PP
+.B slacker-flatpak
+never writes to flatpak's own files
+.RI ( ~/.local/share/flatpak ,
+.IR /var/lib/flatpak ,
+.IR /etc/flatpak );
+every change there is made by
+.BR flatpak .
+.SH ENVIRONMENT
+.TP
+.B PATH
+Where
+.B flatpak
+is looked for; if it is not on
+.BR PATH ,
+.I /usr/bin/flatpak
+is used when it is there.
+.TP
+.B XDG_DATA_DIRS
+Read to check that flatpak's export folders are on it (see
+.BR NOTES ).
+.TP
+.B XDG_CURRENT_DESKTOP
+On GNOME the window draws its own title bar; elsewhere the window manager does.
+.PP
+flatpak is run with
+.BR FLATPAK_FANCY_OUTPUT=0 " and " LC_ALL=C.UTF\-8 ,
+so its tables are plain and its messages untranslated.
+.B Open
+runs the application with your own environment.
+.SH NOTES
+.SS Applications not in the desktop menu
+The menu finds Flatpak applications through
+.BR XDG_DATA_DIRS .
+flatpak's
+.I /etc/profile.d/flatpak.sh
+adds its folders, but only login shells read it, and a desktop session started
+by a display manager or by
+.BR startx (1)
+may not be one. Overview and Checks then says "Not on XDG_DATA_DIRS". The
+applications still run, with
+.B Open
+or
+.BR "flatpak run" .
+.PP
+For your user in Plasma: a file in
+.I ~/.config/plasma\-workspace/env/
+containing the line
+.BR "\&.\& /etc/profile.d/flatpak.sh" ,
+then log out and in again. For every user and desktop, and what it changes, see
+the wiki page below.
+.SH SEE ALSO
+.BR flatpak (1),
+.BR slacker (8)
+.PP
+The full guide, in the slacker wiki:
+.br
+\%https://forge.slackware.nl/rizitis/slacker/wiki/Slacker\-Flatpak
+.SH AUTHORS
+Ioannis Anagnostakis (rizitis)
+.SH LICENSE
+Licensed under the Apache License, Version 2.0, January 2004.
+You may obtain a copy of the License at
+.br
+\%https://www.apache.org/licenses/LICENSE\-2.0
+.br
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied.

@@ -12,6 +12,7 @@
     - Νew Gaming view: add Flathub, Flathub Beta and GeForce NOW for your user, install
       Steam,Heroic, Lutris, Bottles, Proton tools and more, check NVIDIA GL and Vulkan layers(MangoHud, gamescope), no multilib needed.
     - Ctrl +/-/0 and Ctrl+wheel zoom, kept in ~/.config/slacker-flatpak/zoom
+    - Fix: a second start brings the open window forward instead of a new one
 - Update: slacker-cli
     - Fix: --dry-run was ignored by update and update gpg, which fetched metadata
       and pinned keys for real; now they only show what they would do
@@ -26,7 +27,10 @@
     - Update mirrors: Add FINLAND mirror
 - Update slacker-gui, slacker-flatpak:
     - pin-project-lite 0.2.18 (yanked) -> 0.2.19
-- Update: wiki and man pages
+- Update: wiki
+- Update man pages:
+    - man: slacker.8 SEE ALSO slacker-flatpak(1)
+    - Added man/man1/slacker-flatpak.1
 ---
 
 Version Beta 0.14.4
