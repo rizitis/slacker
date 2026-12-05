@@ -1,4 +1,4 @@
-.TH SLACKER 8 "December 2026" "slacker 0.14.4" "Slackware Package Management"
+.TH SLACKER 8 "December 2026" "slacker 0.14.5" "Slackware Package Management"
 .SH NAME
 slacker \- a real Slackware package manager written in Rust
 .SH SYNOPSIS
@@ -87,7 +87,7 @@ Print version and exit.
 .SH COMMANDS
 .SS Metadata
 .TP
-.B update \fR[\fB\-\-force\fR] [\fBgpg\fR]
+.B update \fR[\fB\-\-force\fR] [\fIREPO\fR...|\fBgpg\fR]
 First checks every active repository for changes (cheaply: the official repo by
 its ChangeLog, the others by comparing CHECKSUMS.md5) and prints a status table.
 If nothing has changed it stops with \fIAll up\-to\-date\fR and touches nothing.
@@ -101,6 +101,27 @@ with the same choice; frozen repositories stay skipped, and everything else
 (signatures, checksums, the older\-list question) is as in a normal update.
 It does not go with
 .BR gpg .
+.IP
+With repository names
+.RB ( "update lngn" ,
+.BR "update @lngn conraid" ;
+the
+.B @
+is optional), only those repositories are checked and refreshed, and nothing
+is asked: naming them is the choice.
+.B \-\-force
+applies to them only. A name that is no active repository cancels the command
+before anything is fetched (exit 1, with the closest name suggested); a frozen
+one is skipped and said so.
+.B gpg
+is the keys step and takes no repository names.
+With
+.BR \-\-dry\-run ,
+.B update
+prints the status table and what it would fetch, and
+.B update gpg
+the keys it would import; nothing is fetched and nothing in the cache or the
+key store changes.
 .IP
 For each repository it refreshes,
 .B update
@@ -263,9 +284,10 @@ line names
 .IR PACKAGE ,
 one level only, each with its build and whether that build
 .RI ( yes )
-or another one
-.RI ( "other build" )
-is installed.
+or another one is installed; for another one,
+.I other build
+is followed by the installed build and its source with its priority, e.g.
+.IR "other build (2-x86_64-1lngn, lngn (50))" .
 .B It reads only each repository's
 .BR PACKAGES.TXT :
 not the
@@ -2247,7 +2269,8 @@ slacker fix-upgrade
 .BR installpkg (8),
 .BR upgradepkg (8),
 .BR removepkg (8),
-.BR pkgtool (8)
+.BR pkgtool (8),
+.BR slacker-flatpak (1)
 .PP
 Full documentation, guides and examples are maintained in the project wiki:
 .UR https://forge.slackware.nl/rizitis/slacker/wiki

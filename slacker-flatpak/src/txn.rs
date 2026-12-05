@@ -42,6 +42,8 @@ struct T {
     perms_box: gtk::Box,
     question: gtk::Label,
     question_box: gtk::Box,
+    /// One button per choice of a number question, and "None" (0).
+    choices: gtk::Box,
     yes: gtk::Button,
     no: gtk::Button,
     status: gtk::Label,
@@ -108,7 +110,9 @@ pub fn run(parent: &gtk::ApplicationWindow, app_frame: bool, flatpak: PathBuf, s
     yes.add_css_class("suggested-action");
     let no = gtk::Button::with_label("No");
     let question_box = gtk::Box::builder().spacing(8).visible(false).build();
+    let choices = gtk::Box::builder().spacing(8).visible(false).build();
     question_box.append(&question);
+    question_box.append(&choices);
     question_box.append(&no);
     question_box.append(&yes);
 
@@ -166,6 +170,7 @@ pub fn run(parent: &gtk::ApplicationWindow, app_frame: bool, flatpak: PathBuf, s
         perms_box,
         question,
         question_box,
+        choices,
         yes: yes.clone(),
         no: no.clone(),
         status,
@@ -306,8 +311,11 @@ fn show_text(t: &Rc<T>) {
     if t.finished.get() {
         return;
     }
-    let partial = clean.rsplit('\n').next().unwrap_or("");
-    let p = transaction::prompt(partial);
+    let p = transaction::prompt_in(&clean);
+    if *t.waiting.borrow() == p {
+        return;
+    }
+    t.choices.set_visible(matches!(p, Some(Prompt::Number { .. })));
     match &p {
         Some(Prompt::YesNo { question, default_yes }) => {
             t.question.set_label(question);
@@ -318,6 +326,28 @@ fn show_text(t: &Rc<T>) {
             }
             t.question_box.set_visible(true);
             t.status.set_label("flatpak is waiting for your answer.");
+        }
+        Some(Prompt::Number { question, choices }) => {
+            t.question.set_label(question);
+            t.yes.set_visible(false);
+            t.no.set_visible(false);
+            while let Some(c) = t.choices.first_child() {
+                t.choices.remove(&c);
+            }
+            for (n, name) in choices {
+                let b = gtk::Button::with_label(name);
+                b.set_tooltip_text(Some(&format!("Answers {n}")));
+                let (t2, n) = (t.clone(), *n);
+                b.connect_clicked(move |_| answer_number(&t2, n));
+                t.choices.append(&b);
+            }
+            let none = gtk::Button::with_label("None");
+            none.set_tooltip_text(Some("Answers 0: flatpak stops there"));
+            let t2 = t.clone();
+            none.connect_clicked(move |_| answer_number(&t2, 0));
+            t.choices.append(&none);
+            t.question_box.set_visible(true);
+            t.status.set_label("flatpak is waiting for your choice.");
         }
         Some(Prompt::Other(q)) => {
             t.question.set_label(&format!("flatpak asks: {q}\nThis window cannot answer that question; Stop ends flatpak."));
@@ -372,6 +402,26 @@ fn answer(t: &Rc<T>, yes: bool) {
     }
 }
 
+/// Answers a number question; 0 aborts. A choice is not a yes: flatpak still
+/// asks its [Y/n] after it.
+fn answer_number(t: &Rc<T>, n: u32) {
+    if !matches!(*t.waiting.borrow(), Some(Prompt::Number { .. })) {
+        return;
+    }
+    let fd = match t.child.borrow().as_ref() {
+        Some(c) => c.master.as_raw_fd(),
+        None => return,
+    };
+    if n == 0 {
+        t.said_no.set(true);
+    }
+    if pty::write_all(fd, format!("{n}\n").as_bytes()).is_ok() {
+        *t.waiting.borrow_mut() = None;
+        t.question_box.set_visible(false);
+        t.status.set_label("Running\u{2026}");
+    }
+}
+
 fn stop_or_close(t: &Rc<T>) {
     if t.finished.get() {
         t.win.destroy();
@@ -380,6 +430,11 @@ fn stop_or_close(t: &Rc<T>) {
     // Asked a yes/no question before any yes: "no" is the clean way out.
     if !t.said_yes.get() && matches!(*t.waiting.borrow(), Some(Prompt::YesNo { .. })) {
         answer(t, false);
+        return;
+    }
+    // A number question before any yes: 0 is flatpak's own way out.
+    if !t.said_yes.get() && matches!(*t.waiting.borrow(), Some(Prompt::Number { .. })) {
+        answer_number(t, 0);
         return;
     }
     // Nothing confirmed yet: flatpak has changed nothing, end it.

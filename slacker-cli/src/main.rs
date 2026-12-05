@@ -214,7 +214,7 @@ fn run(cli: &Cli) -> Result<Outcome, String> {
         duplicate_guard(cli, &cfg)?;
     }
     match &cli.command {
-        Cmd::Update { mode, force } => cmd_update(cli, &cfg, mode.as_deref(), *force),
+        Cmd::Update { names, force } => cmd_update(cli, &cfg, names, *force),
         Cmd::Search { partial, exact, pattern } => {
             cmd_search(&cfg, pattern, *partial || (cfg.search_partial && !*exact))
         }
@@ -4044,7 +4044,7 @@ mod selection_tests {
         assert!(!requires_privilege(&Cmd::ShowChangelog { repo: None }));
         assert!(!requires_privilege(&Cmd::FileSearch { filename: "x".into() }));
         // mutating / cache-writing commands need root
-        assert!(requires_privilege(&Cmd::Update { mode: None, force: false }));
+        assert!(requires_privilege(&Cmd::Update { names: Vec::new(), force: false }));
         assert!(requires_privilege(&Cmd::UpgradeAll));
         assert!(requires_privilege(&Cmd::CleanCache { repos: vec![] }));
         assert!(requires_privilege(&Cmd::Frozen { names: vec![] }));

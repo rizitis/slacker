@@ -8,7 +8,7 @@ cd $(dirname $0) ; CWD=$(pwd)
 set -e
 
 PRGNAM=slacker
-VERSION=${VERSION:-0.14.4}
+VERSION=${VERSION:-0.14.5}
 BUILD=${BUILD:-1}
 TAG=${TAG:-_FRG}
 PKGTYPE=${PKGTYPE:-txz}
@@ -299,6 +299,10 @@ install -Dm644 data/nl.slackware.forge.rizitis.SlackerFlatpak.desktop \
 ( cd data/icons && find hicolor -type f ) | while read -r f; do
   install -Dm644 -o root -g root data/icons/"$f" $PKG/usr/share/icons/"$f"
 done
+
+mkdir -p $PKG/usr/man/man1
+install -m0644 man/slacker-flatpak.1 $PKG/usr/man/man1/slacker-flatpak.1
+gzip -9 $PKG/usr/man/man1/slacker-flatpak.1
 fi
 else
   echo "skip slacker-flatpak build"

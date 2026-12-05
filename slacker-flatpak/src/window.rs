@@ -2,7 +2,9 @@
 //! - Explore: a search bar, the categories, and every application the remotes
 //!   offer, as tiles with their icons;
 //! - Installed: the installed applications (runtimes behind a switch);
-//! - Updates.
+//! - Updates;
+//! - Gaming: remotes, game launchers, graphics extensions and a few
+//!   read-only checks, in one place (gaming.rs has the lists).
 //!
 //! A tile or a row opens the application's page (icon, information, Open,
 //! Install, Uninstall). Remotes and Overview (the checks) are in the menu; a
@@ -11,7 +13,7 @@
 //! Changes (install, update, uninstall) run in txn.rs.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -22,6 +24,8 @@ use gtk::{gdk, gdk_pixbuf, gio, glib};
 use crate::catalog::{self, Catalog, Entry};
 use crate::checks::{self, Helper};
 use crate::commands::{self, Inst};
+use crate::gaming;
+use crate::zoom;
 use crate::parse::{self, appstream::GROUPS, list::Item, remotes::Remote, search::Hit, updates::Update};
 use crate::runner;
 use crate::txn;
@@ -103,6 +107,7 @@ struct Ui {
     /// Installed lists ordered by flatpak's size, largest first.
     largest_first: Cell<bool>,
     updates: gtk::Box,
+    gaming: gtk::Box,
     spinner: gtk::Spinner,
     refresh: gtk::Button,
     busy: Cell<bool>,
@@ -113,8 +118,16 @@ struct Ui {
     /// The last check for updates, if any since the last change.
     checked: RefCell<Option<Checked>>,
     checking: Cell<bool>,
+    /// Check for updates once the refresh that is running ends: set at start
+    /// and after each change.
+    want_check: Cell<bool>,
+    /// A check was asked for while one was running: run again after it.
+    check_again: Cell<bool>,
     /// Icons already scaled to the size they are shown at.
     icons: RefCell<HashMap<(PathBuf, i32), gdk::Texture>>,
+    /// Applications started with Open whose `flatpak run` has not ended, so
+    /// a second Open says so instead of starting another copy.
+    running: RefCell<HashSet<String>>,
 }
 
 /// What one check for updates found.
@@ -123,6 +136,10 @@ struct Checked {
     found: Vec<(Inst, Update)>,
     notes: Vec<(String, String)>,
     ran: Vec<String>,
+    /// Remotes that could not be asked; their updates are not in `found`.
+    failed: Vec<(Inst, String)>,
+    /// Installations with at least one remote that answered.
+    answered: Vec<Inst>,
 }
 
 /// An application or runtime as its page shows it.
@@ -142,6 +159,9 @@ struct Target {
 
 /// Icon sizes, in logical pixels.
 const TILE_ICON: i32 = 64;
+/// An Explore tile at 100%.
+const TILE_WIDTH: i32 = 170;
+const TILE_HEIGHT: i32 = 160;
 const ROW_ICON: i32 = 40;
 const PAGE_ICON: i32 = 128;
 
@@ -211,11 +231,13 @@ pub fn build(app: &adw::Application) {
     let column = || gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
     let installed = column();
     let updates = column();
+    let gaming = column();
     let stack = adw::ViewStack::new();
     stack.add_titled_with_icon(&explore, Some("explore"), "Explore", "view-grid-symbolic");
     stack.add_titled_with_icon(&scrolled(&installed), Some("installed"), "Installed", "view-app-grid-symbolic");
     let updates_page =
         stack.add_titled_with_icon(&scrolled(&updates), Some("updates"), "Updates", "software-update-available-symbolic");
+    stack.add_titled_with_icon(&scrolled(&gaming), Some("gaming"), "Gaming", "input-gaming-symbolic");
 
     let ui = Rc::new(Ui {
         window: window.clone(),
@@ -240,6 +262,7 @@ pub fn build(app: &adw::Application) {
         show_runtimes: Cell::new(false),
         largest_first: Cell::new(false),
         updates,
+        gaming,
         spinner: gtk::Spinner::builder().visible(false).tooltip_text("flatpak is running").build(),
         refresh: gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Refresh").build(),
         busy: Cell::new(false),
@@ -247,7 +270,10 @@ pub fn build(app: &adw::Application) {
         data: RefCell::default(),
         checked: RefCell::default(),
         checking: Cell::new(false),
+        want_check: Cell::new(true),
+        check_again: Cell::new(false),
         icons: RefCell::default(),
+        running: RefCell::default(),
     });
     let grid = tile_grid(&ui);
     // No panel behind the tiles: they sit on the window like the rest.
@@ -303,9 +329,34 @@ pub fn build(app: &adw::Application) {
         let ui2 = ui.clone();
         ui.banner.connect_button_clicked(move |_| show_overview(&ui2));
     }
+    // Ctrl with the wheel, or with +, - and 0, scales the windows (as in
+    // slacker-gui). The new size is said in a toast, so the way back to the
+    // desktop's own size is visible.
+    {
+        let announce = {
+            let ui2 = ui.clone();
+            move |percent: i32| {
+                // The tiles take their size when they are filled in.
+                refilter(&ui2);
+                toast(
+                    &ui2,
+                    &match percent {
+                        100 => "Font size: the desktop's own".to_string(),
+                        p => format!("Font size: {p}% of the desktop's (Ctrl+0 resets)"),
+                    },
+                );
+            }
+        };
+        zoom::install_actions(app, announce.clone());
+        zoom::attach(&window, announce);
+    }
     {
         let ui2 = ui.clone();
-        ui.refresh.connect_clicked(move |_| refresh(&ui2));
+        // Refresh reads everything again and checks for updates again.
+        ui.refresh.connect_clicked(move |_| {
+            ui2.want_check.set(true);
+            refresh(&ui2);
+        });
     }
     {
         let ui2 = ui.clone();
@@ -393,12 +444,17 @@ fn refresh(ui: &Rc<Ui>) {
         let cat = gio::spawn_blocking(move || catalog::load(&b, &r, &a)).await.unwrap_or_default();
         *ui.catalog.borrow_mut() = Some(cat);
         render_explore(&ui);
+        render_gaming(&ui);
         ui.spinner.stop();
         ui.spinner.set_visible(false);
         ui.refresh.set_sensitive(true);
         ui.busy.set(false);
         if ui.again.replace(false) {
             refresh(&ui);
+        } else if ui.want_check.replace(false) {
+            // After the tables are read, so the check sees the remotes as
+            // they are now (one added or switched off meanwhile).
+            check_updates(&ui);
         }
     });
 }
@@ -473,6 +529,7 @@ fn render(ui: &Rc<Ui>) {
     render_installed(ui);
     render_updates(ui);
     render_explore(ui);
+    render_gaming(ui);
     render_banner(ui);
 }
 
@@ -620,8 +677,8 @@ fn tile_grid(ui: &Rc<Ui>) -> gtk::GridView {
         let b = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
-            .width_request(170)
-            .height_request(160)
+            .width_request(TILE_WIDTH)
+            .height_request(TILE_HEIGHT)
             .margin_top(4)
             .margin_bottom(4)
             .margin_start(4)
@@ -663,8 +720,12 @@ fn tile_grid(ui: &Rc<Ui>) -> gtk::GridView {
             let [img, name_row, summary, badge] = kids.as_slice() else { return };
             let (Some(name), Some(check)) = (name_row.first_child(), name_row.last_child()) else { return };
             check.set_visible(e.app.verified.is_some());
+            // Tiles and their icons follow the text size (zoom); at 100%
+            // they are as before.
+            let scale = |n: i32| n * zoom::percent() / 100;
+            b.set_size_request(scale(TILE_WIDTH), scale(TILE_HEIGHT));
             if let Some(img) = img.downcast_ref::<gtk::Image>() {
-                set_icon(&ui, img, e.icon.as_deref(), TILE_ICON);
+                set_icon(&ui, img, e.icon.as_deref(), scale(TILE_ICON));
             }
             if let Some(l) = name.downcast_ref::<gtk::Label>() {
                 l.set_label(if e.app.name.is_empty() { &e.app.id } else { &e.app.name });
@@ -1067,6 +1128,12 @@ fn heading(system_installs: &[String], inst: Inst) -> String {
 /// Starts an installed application with `flatpak run`, as the user, with the
 /// user's own environment (not the one slacker-flatpak gives flatpak for
 /// reading its tables). It runs on its own; its output is not kept.
+///
+/// An application that is already running (started from here, or listed by
+/// `flatpak ps`) is not started again at once: a dialog says so, since a
+/// window can take long to show (the first start of Steam downloads its own
+/// update) and pressing Open again only started more copies. Its Show it
+/// button runs `flatpak run` anyway.
 fn launch(ui: &Rc<Ui>, inst: Inst, id: &str, branch: &str, title: &str) {
     let Some(fp) = ui.data.borrow().flatpak.clone() else { return };
     let argv = match commands::run_app(inst, id, branch) {
@@ -1076,17 +1143,49 @@ fn launch(ui: &Rc<Ui>, inst: Inst, id: &str, branch: &str, title: &str) {
             return;
         }
     };
+    let (ui, id, title) = (ui.clone(), id.to_string(), title.to_string());
+    glib::spawn_future_local(async move {
+        let mut already = ui.running.borrow().contains(&id);
+        if !already {
+            let out = runner::run(&fp, &commands::running()).await;
+            already = out.ok && out.stdout.lines().any(|l| l.trim() == id);
+        }
+        if already {
+            already_running(&ui, fp, argv, id, title);
+        } else {
+            run_now(&ui, &fp, &argv, &id, &title, true);
+        }
+    });
+}
+
+/// Runs `flatpak run`. `first` says it was not running: then the message
+/// about a slow first window, and the copy is remembered until it ends.
+fn run_now(ui: &Rc<Ui>, fp: &std::path::Path, argv: &[String], id: &str, title: &str, first: bool) {
     let launcher =
         gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE);
     let mut full: Vec<&OsStr> = vec![fp.as_os_str()];
     full.extend(argv.iter().map(OsStr::new));
     match launcher.spawn(&full) {
         Ok(p) => {
-            toast(ui, &format!("Opening {title}\u{2026}"));
-            let (ui2, p2, title) = (ui.clone(), p.clone(), title.to_string());
+            let text = if first {
+                ui.running.borrow_mut().insert(id.to_string());
+                let slow = if id == "com.valvesoftware.Steam" {
+                    " The first time, Steam downloads its own update (some 400 MB) before its window shows."
+                } else {
+                    " Its window can take a while to show."
+                };
+                format!("Starting {title}.{slow}")
+            } else {
+                format!("Asked {title} again; a running application usually shows its window.")
+            };
+            ui.toasts.add_toast(adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(8).build());
+            let (ui2, p2, id, title) = (ui.clone(), p.clone(), id.to_string(), title.to_string());
             // Reaps the process when it ends, and says so if it ended with an
             // error (flatpak run passes on the application's exit status).
             p.wait_async(None::<&gio::Cancellable>, move |r| {
+                if first {
+                    ui2.running.borrow_mut().remove(&id);
+                }
                 if r.is_ok() && p2.has_exited() && p2.exit_status() != 0 {
                     toast_error(&ui2, &format!("{title} ended with exit status {}", p2.exit_status()));
                 }
@@ -1094,6 +1193,36 @@ fn launch(ui: &Rc<Ui>, inst: Inst, id: &str, branch: &str, title: &str) {
         }
         Err(e) => toast_error(ui, &format!("could not run flatpak: {e}")),
     }
+}
+
+/// Open on an application that is already running. Show it runs
+/// `flatpak run` once more: a running Steam, for one, then shows its window
+/// (from the tray) instead of starting again.
+fn already_running(ui: &Rc<Ui>, fp: PathBuf, argv: Vec<String>, id: String, title: String) {
+    let steam = if id == "com.valvesoftware.Steam" {
+        " The first time, Steam downloads its own update (some 400 MB) before its window shows. A Steam that was \
+         closed to the tray shows its window again with Show it."
+    } else {
+        ""
+    };
+    let dialog = adw::AlertDialog::new(
+        Some(&format!("{title} is already running")),
+        Some(&format!(
+            "If no window shows yet, it may still be starting.{steam}\n\n\
+             Show it runs: {}\nWhat is running: flatpak ps\nTo stop every copy of it: flatpak kill {id}",
+            commands::display(&argv)
+        )),
+    );
+    dialog.add_responses(&[("ok", "Leave it"), ("show", "Show it")]);
+    dialog.set_default_response(Some("ok"));
+    dialog.set_close_response("ok");
+    let ui2 = ui.clone();
+    dialog.connect_response(None, move |_, resp| {
+        if resp == "show" {
+            run_now(&ui2, &fp, &argv, &id, &title, false);
+        }
+    });
+    dialog.present(Some(&ui.window));
 }
 
 /// A short message for 2 seconds. It replaces the previous short one at
@@ -1236,6 +1365,19 @@ fn show_app(ui: &Rc<Ui>, t: Target) {
                     r.add_suffix(&b);
                 }
             }
+            // Reinstall from the remote it came from, when that remote is set
+            // up and enabled in the same installation and has a URL (not the
+            // remote of a .flatpak file, from which nothing can be downloaded).
+            if let Some(argv) = it.and_then(|it| reinstall_argv(&d, inst, it)) {
+                let b = gtk::Button::builder()
+                    .label("Reinstall\u{2026}")
+                    .valign(gtk::Align::Center)
+                    .tooltip_text(commands::display(&argv))
+                    .build();
+                let (ui2, spec_title) = (ui.clone(), format!("Reinstall {title}, {}", inst.words()));
+                b.connect_clicked(move |_| start(&ui2, txn::Spec { title: spec_title.clone(), inst, argv: argv.clone(), confirmed: false }));
+                r.add_suffix(&b);
+            }
             if let Ok(argv) = commands::uninstall(inst, &t.id, &t.branch) {
                 let b = gtk::Button::builder()
                     .label("Uninstall\u{2026}")
@@ -1250,7 +1392,11 @@ fn show_app(ui: &Rc<Ui>, t: Target) {
             g.add(&r);
         }
         col.append(&g);
-        col.append(&note("Uninstall: flatpak shows what it will remove and asks first. Application data in ~/.var/app is kept."));
+        col.append(&note(
+            "Uninstall: flatpak shows what it will remove and asks first. Application data in ~/.var/app is kept. \
+             Reinstall removes it and installs the same branch again from its remote; the data is kept too. If \
+             the install fails half way, it stays removed: Install brings it back.",
+        ));
     } else if !t.runtime {
         if let Some(remote) = &t.remote {
             let b = gtk::Button::builder().label("Install\u{2026}").halign(gtk::Align::Start).build();
@@ -1278,6 +1424,13 @@ fn show_app(ui: &Rc<Ui>, t: Target) {
             if let Ok(a) = commands::run_app(inst, &t.id, &t.branch) {
                 cmds.push(commands::display(&a));
             }
+        }
+        if let Some(a) = list
+            .iter()
+            .find(|a| a.id == t.id && a.branch == t.branch && a.inst() == Some(inst))
+            .and_then(|it| reinstall_argv(&d, inst, it))
+        {
+            cmds.push(commands::display(&a));
         }
         if let Ok(a) = commands::uninstall(inst, &t.id, &t.branch) {
             cmds.push(commands::display(&a));
@@ -1401,6 +1554,19 @@ fn show_app(ui: &Rc<Ui>, t: Target) {
     });
 }
 
+/// `flatpak install --reinstall` for an installed item, if its remote can
+/// give it again: set up and enabled in the same installation, with a URL.
+fn reinstall_argv(d: &Data, inst: Inst, it: &Item) -> Option<Vec<String>> {
+    let ok = d
+        .remotes
+        .iter()
+        .any(|r| r.name == it.origin && r.installation == inst.label() && !r.disabled() && !r.is_bundle_origin());
+    if !ok {
+        return None;
+    }
+    commands::reinstall(inst, &it.origin, &it.id, &it.branch).ok()
+}
+
 fn note(text: &str) -> gtk::Label {
     let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).build();
     l.add_css_class("dim-label");
@@ -1409,14 +1575,20 @@ fn note(text: &str) -> gtk::Label {
 }
 
 /// Opens the transaction window; when it ends, everything is read again and
-/// the last update check is dropped (it may no longer be true). Pages pushed
-/// over the main views are closed first: what they show is about to change.
+/// updates are checked again. Until that check ends, the updates found for
+/// the other installation stay on show; those of the installation that
+/// changed are dropped (they may no longer be true). Pages pushed over the
+/// main views are closed first: what they show is about to change.
 fn start(ui: &Rc<Ui>, spec: txn::Spec) {
     let Some(fp) = ui.data.borrow().flatpak.clone() else { return };
     ui.nav.pop_to_tag("root");
     let ui2 = ui.clone();
+    let changed = spec.inst;
     let on_done: Rc<dyn Fn()> = Rc::new(move || {
-        *ui2.checked.borrow_mut() = None;
+        if let Some(c) = ui2.checked.borrow_mut().as_mut() {
+            c.found.retain(|(inst, _)| *inst != changed);
+        }
+        ui2.want_check.set(true);
         refresh(&ui2);
     });
     txn::run(&ui.window, ui.frame == Frame::App, fp, spec, on_done);
@@ -1437,8 +1609,9 @@ fn render_updates(ui: &Rc<Ui>) {
 
     let intro = group(
         "Updates",
-        Some("Checking asks every remote, over the network. Each update runs flatpak, which lists \
-              what it will change and asks before doing it."),
+        Some("Checking asks every remote, over the network. It runs by itself when the window opens and \
+              after each change, in the background. Each update runs flatpak, which lists what it will \
+              change and asks before doing it."),
     );
     let check = gtk::Button::builder()
         .label(if ui.checking.get() { "Checking\u{2026}" } else { "Check for Updates" })
@@ -1479,10 +1652,21 @@ fn render_updates(ui: &Rc<Ui>) {
     for inst in [Inst::User, Inst::System] {
         let mine: Vec<&Update> = c.found.iter().filter(|(i, _)| *i == inst).map(|(_, u)| u).collect();
         let g = group(&format!("Flatpak, {}", heading(&d.installations, inst)), None);
-        if mine.is_empty() {
+        let failed: Vec<&str> = c.failed.iter().filter(|(i, _)| *i == inst).map(|(_, n)| n.as_str()).collect();
+        if !failed.is_empty() {
+            let r = row(
+                &format!("Could not ask: {}", failed.join(", ")),
+                "Their updates are not known; the rest are. The reason is under Messages from flatpak.",
+            );
+            r.add_suffix(&tag("not checked", true));
+            g.add(&r);
+        }
+        if mine.is_empty() && !failed.is_empty() && !c.answered.contains(&inst) {
+            // Nothing answered: "no updates" would not be true.
+        } else if mine.is_empty() {
             // remote-ls --updates lists updates only, not removals.
             g.add(&row(
-                "No updates found",
+                if failed.is_empty() { "No updates found" } else { "No updates found from the remotes that answered" },
                 "flatpak update may still remove end-of-life runtimes; it lists them and asks first.",
             ));
         }
@@ -1525,6 +1709,7 @@ fn render_updates(ui: &Rc<Ui>) {
 /// Asks each enabled remote of each installation for updates, one at a time.
 fn check_updates(ui: &Rc<Ui>) {
     if ui.checking.replace(true) {
+        ui.check_again.set(true);
         return;
     }
     render_updates(ui);
@@ -1542,6 +1727,7 @@ fn check_updates(ui: &Rc<Ui>) {
                     Ok(a) => a,
                     Err(e) => {
                         c.notes.push((r.name.clone(), e));
+                        c.failed.push((inst, r.name.clone()));
                         continue;
                     }
                 };
@@ -1555,12 +1741,18 @@ fn check_updates(ui: &Rc<Ui>) {
                 }
                 if out.ok {
                     c.found.extend(parse::updates::parse(&out.stdout).into_iter().map(|u| (inst, u)));
+                    c.answered.push(inst);
+                } else {
+                    c.failed.push((inst, r.name.clone()));
                 }
             }
         }
         *ui.checked.borrow_mut() = Some(c);
         ui.checking.set(false);
         render_updates(&ui);
+        if ui.check_again.replace(false) {
+            check_updates(&ui);
+        }
     });
 }
 
@@ -1589,8 +1781,12 @@ fn warnings(d: &Data) -> Vec<(String, String)> {
         w.push((
             "Not on XDG_DATA_DIRS".into(),
             format!(
-                "{}\nFlatpak applications from here may not show in the desktop menus. \
-                 /etc/profile.d/flatpak.sh adds them, but only for login shells.",
+                "{}\nFlatpak applications from here may not show in the desktop menus. They still run: \
+                 Open in this window, or flatpak run in a terminal. /etc/profile.d/flatpak.sh adds these \
+                 folders, but only login shells read it, and a session started by a display manager or \
+                 startx may not be one. For your user in Plasma: a file in ~/.config/plasma-workspace/env/ \
+                 with the line . /etc/profile.d/flatpak.sh, then log in again. For every user and desktop \
+                 (a PAM setting): the Slacker Flatpak page of the slacker wiki.",
                 list.join("\n")
             ),
         ));
@@ -1921,7 +2117,8 @@ fn fill_remotes(ui: &Rc<Ui>, page: &gtk::Box) {
     if !d.remotes.is_empty() {
         page.append(&note(
             "A disabled remote stays set up, with its key, but flatpak does not use it: nothing is installed, \
-             updated or found from it until it is enabled again. Adding and removing remotes is done from a terminal.",
+             updated or found from it until it is enabled again. Adding and removing remotes is done from a terminal, \
+             except Flathub, Flathub Beta and GeForce NOW for your user, on the Gaming view.",
         ));
     }
     page.append(&commands_footer(&[commands::display(&commands::remotes())]));
@@ -2038,6 +2235,648 @@ fn run_remote_modify(ui: &Rc<Ui>, page: &gtk::Box, sw: &gtk::Switch, argv: Vec<S
             ui.data.borrow_mut().remotes = parse::remotes::parse(&list.stdout);
         }
         fill_remotes(&ui, &page);
+        ui.want_check.set(true);
+        refresh(&ui);
+    });
+}
+
+// --------------------------------------------------------------- gaming ---
+
+/// The Gaming view: remotes, launchers, graphics extensions and a few
+/// read-only checks. Changes go to the user's Flatpak only (the default for
+/// new applications); the system-wide one is shown, not changed. Each change
+/// shows its flatpak command before it runs. Installs open the same install
+/// window as Explore, and flatpak lists what it installs and asks [Y/n].
+/// Nothing on the Slackware system is changed: for that the page only shows
+/// commands.
+fn render_gaming(ui: &Rc<Ui>) {
+    let page = &ui.gaming;
+    clear(page);
+    let d = ui.data.borrow();
+    if d.flatpak.is_none() {
+        return;
+    }
+    let user = Inst::User;
+    let find = |name: &str, inst: Inst| d.remotes.iter().find(|r| r.name == name && r.installation == inst.label());
+    let usable = |name: &str| find(name, user).is_some_and(|r| !r.disabled());
+    let mut shown: Vec<String> = Vec::new();
+    let has_runtime =
+        |id: &str, branch: &str| d.runtimes.iter().any(|r| r.id == id && r.branch == branch && r.inst().is_some());
+    let installed_apps = |a: &gaming::GameApp| -> Vec<&Item> { d.apps.iter().filter(|i| i.id == a.id).collect() };
+    let nvidia = gaming::nvidia_version().and_then(|v| gaming::nvidia_extensions(&v).map(|e| (v, e)));
+
+    page.append(&note(
+        "Game launchers on Flathub bring their 32-bit libraries as Flatpak runtime extensions, not from \
+         Slackware, so they need no multilib. Everything here goes to your user's Flatpak. Each step shows \
+         the flatpak command before it runs; installs show what the application asks for, and flatpak lists \
+         what it will install and asks before doing it.",
+    ));
+
+    // Next step: the one thing needed to play that is still missing.
+    let state = gaming::State {
+        flathub: match find("flathub", user) {
+            None => gaming::RemoteState::Missing,
+            Some(r) if r.disabled() => gaming::RemoteState::Disabled,
+            Some(_) => gaming::RemoteState::Ready,
+        },
+        launcher: gaming::APPS.iter().any(|a| a.kind == gaming::Kind::Launcher && !installed_apps(a).is_empty()),
+        wine: gaming::APPS.iter().any(|a| a.wine && !installed_apps(a).is_empty()),
+        nvidia: nvidia
+            .as_ref()
+            .map(|(_, (gl, gl32))| (has_runtime(gl, gaming::NVIDIA_GL_BRANCH), has_runtime(gl32, gaming::NVIDIA_GL_BRANCH))),
+    };
+    let flathub = gaming::REMOTES.iter().find(|r| r.name == "flathub");
+    let ng = group("Next step", None);
+    let nr = match gaming::next_step(&state) {
+        gaming::Step::AddFlathub => {
+            let r = row("Add Flathub", "Almost every launcher and the runtimes they need come from it.");
+            if let (Some(f), Ok(add), Ok(cat)) = (
+                flathub,
+                flathub.map_or(Err(String::new()), |f| commands::remote_add(user, f.name, f.repo_file)),
+                commands::update_appstream(user, "flathub"),
+            ) {
+                let b = action_button("Add Flathub\u{2026}", &add);
+                b.add_css_class("suggested-action");
+                let (ui2, title, name) = (ui.clone(), f.title, f.name);
+                b.connect_clicked(move |b| confirm_add_remote(&ui2, b, title, name, add.clone(), cat.clone()));
+                r.add_suffix(&b);
+            }
+            r
+        }
+        gaming::Step::EnableFlathub => {
+            let r = row("Enable Flathub", "It is set up for your user but disabled, so nothing comes from it.");
+            if let Ok(argv) = commands::remote_enable(user, "flathub", true) {
+                let b = action_button("Enable", &argv);
+                b.add_css_class("suggested-action");
+                let ui2 = ui.clone();
+                b.connect_clicked(move |b| run_steps(&ui2, b, vec![argv.clone()], None, None));
+                r.add_suffix(&b);
+            }
+            r
+        }
+        gaming::Step::InstallLauncher => row(
+            "Install a launcher",
+            "Pick one in step 2: Steam if you have a Steam library, Heroic for Epic or GOG, GeForce NOW to play \
+             on NVIDIA's servers.",
+        ),
+        gaming::Step::NvidiaGl | gaming::Step::NvidiaGl32 => {
+            let (v, (gl, gl32)) = nvidia.clone().unwrap_or_default();
+            let thirty_two = gaming::next_step(&state) == gaming::Step::NvidiaGl32;
+            let (title, id) = if thirty_two {
+                (format!("Install the 32-bit NVIDIA {v} extension"), gl32)
+            } else {
+                (format!("Install the NVIDIA {v} extension"), gl)
+            };
+            let why = if thirty_two {
+                "Steam and Wine run 32-bit games with it; without it they fall back to software rendering or fail."
+            } else {
+                "Flatpak applications use the NVIDIA driver through it; it must match the running driver."
+            };
+            let r = row(&title, why);
+            if usable("flathub") {
+                if let Ok(argv) = commands::install(user, "flathub", &id, gaming::NVIDIA_GL_BRANCH) {
+                    let b = action_button("Install\u{2026}", &argv);
+                    b.add_css_class("suggested-action");
+                    let (ui2, t) = (ui.clone(), title.clone());
+                    b.connect_clicked(move |_| {
+                        start(&ui2, txn::Spec { title: format!("{t}, {}", user.words()), inst: user, argv: argv.clone(), confirmed: false })
+                    });
+                    r.add_suffix(&b);
+                }
+            }
+            r
+        }
+        gaming::Step::Ready => {
+            let r = row("Ready to play", "Nothing needed is missing. Rows marked optional are extras.");
+            r.add_suffix(&tag("ready", false));
+            r
+        }
+    };
+    nr.set_subtitle_selectable(false);
+    ng.add(&nr);
+    page.append(&ng);
+
+    // 1. Remotes.
+    let g = group("1. Remotes", Some("Flathub is the one almost everything below needs."));
+    for r in gaming::REMOTES {
+        let ar = row(r.title, r.what);
+        ar.set_subtitle_selectable(false);
+        ar.add_suffix(&tag(r.need, false));
+        match find(r.name, user) {
+            Some(have) if have.disabled() => {
+                ar.add_suffix(&tag("disabled", true));
+                if let Ok(argv) = commands::remote_enable(user, r.name, true) {
+                    let b = action_button("Enable", &argv);
+                    let (ui2, argv2) = (ui.clone(), argv.clone());
+                    b.connect_clicked(move |b| run_steps(&ui2, b, vec![argv2.clone()], None, None));
+                    shown.push(commands::display(&argv));
+                    ar.add_suffix(&b);
+                }
+            }
+            Some(have) => {
+                if have.no_gpg() {
+                    ar.add_suffix(&tag("no GPG verification", true));
+                }
+                ar.add_suffix(&tag("set up for your user", false));
+            }
+            None => {
+                if find(r.name, Inst::System).is_some() {
+                    ar.add_suffix(&tag("set up system-wide", false));
+                }
+                if let (Ok(add), Ok(cat)) =
+                    (commands::remote_add(user, r.name, r.repo_file), commands::update_appstream(user, r.name))
+                {
+                    let b = action_button("Add\u{2026}", &add);
+                    shown.push(commands::display(&add));
+                    let (ui2, title, name) = (ui.clone(), r.title, r.name);
+                    b.connect_clicked(move |b| confirm_add_remote(&ui2, b, title, name, add.clone(), cat.clone()));
+                    ar.add_suffix(&b);
+                }
+            }
+        }
+        // Set up for the user, enabled or not: it can be removed.
+        if find(r.name, user).is_some() {
+            if let Ok(argv) = commands::remote_delete(user, r.name) {
+                let b = action_button("Remove\u{2026}", &argv);
+                shown.push(commands::display(&argv));
+                let (ui2, title) = (ui.clone(), r.title);
+                b.connect_clicked(move |_| confirm_remove_remote(&ui2, title, argv.clone()));
+                ar.add_suffix(&b);
+            }
+        }
+        ar.add_suffix(&gtk::LinkButton::builder().label("Website").uri(r.site).valign(gtk::Align::Center).build());
+        g.add(&ar);
+    }
+    page.append(&g);
+
+    // 2. Launchers and tools.
+    let g = group(
+        "2. Launchers and tools",
+        Some("Pick at least one launcher. Tools are optional add-ons. A row opens the application's page."),
+    );
+    for a in gaming::APPS {
+        let entry = catalog_entry(ui, a.id, a.remote);
+        let name = entry.as_ref().map(|e| e.app.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| a.name.to_string());
+        let ar = row(&name, &format!("{} {}", a.what, a.pick));
+        ar.set_subtitle_selectable(false);
+        let installed = installed_apps(a);
+        let icon_path = match installed.first() {
+            Some(it) => it.inst().and_then(|inst| installed_icon_path(&d, it, inst)),
+            None => entry.as_ref().and_then(|e| e.icon.clone()),
+        };
+        ar.add_prefix(&icon(ui, icon_path.as_deref(), ROW_ICON));
+        if a.kind == gaming::Kind::Tool {
+            ar.add_suffix(&tag("optional", false));
+        }
+        // The page: from flatpak list when it is installed (so it opens even
+        // without a catalog), else from the catalog when it has it.
+        let target = match installed.first() {
+            Some(it) => Some(Target {
+                id: it.id.clone(),
+                branch: it.branch.clone(),
+                name: it.title().to_string(),
+                summary: summary_of(ui, &it.id),
+                remote: (!it.origin.is_empty()).then(|| it.origin.clone()),
+                icon: icon_path.clone(),
+                runtime: false,
+                homepage: None,
+            }),
+            None => entry.as_ref().map(|e| Target {
+                id: e.app.id.clone(),
+                branch: e.app.branch.clone(),
+                name: e.app.name.clone(),
+                summary: e.app.summary.clone(),
+                remote: Some(e.remote.clone()),
+                icon: e.icon.clone(),
+                runtime: false,
+                homepage: e.app.homepage.clone(),
+            }),
+        };
+        if let Some(it) = installed.first() {
+            for i in &installed {
+                if let Some(inst) = i.inst() {
+                    ar.add_suffix(&tag(&format!("installed, {}", inst.words()), false));
+                }
+            }
+            if let (Some(inst), Ok(argv)) = (it.inst(), commands::run_app(it.inst().unwrap_or(user), &it.id, &it.branch)) {
+                let b = action_button("Open", &argv);
+                let (ui2, id, branch, title) = (ui.clone(), it.id.clone(), it.branch.clone(), name.clone());
+                b.connect_clicked(move |_| launch(&ui2, inst, &id, &branch, &title));
+                ar.add_suffix(&b);
+            }
+        } else if usable(a.remote) {
+            let branch = entry.as_ref().map(|e| e.app.branch.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| a.branch.to_string());
+            if let Ok(argv) = commands::install(user, a.remote, a.id, &branch) {
+                let b = action_button("Install\u{2026}", &argv);
+                shown.push(commands::display(&argv));
+                let hit = Hit {
+                    name: name.clone(),
+                    description: a.what.to_string(),
+                    id: a.id.to_string(),
+                    version: String::new(),
+                    branch,
+                    remotes: vec![a.remote.to_string()],
+                };
+                let (ui2, remote) = (ui.clone(), a.remote);
+                b.connect_clicked(move |_| install_dialog(&ui2, &hit, remote));
+                ar.add_suffix(&b);
+            }
+        } else {
+            ar.add_suffix(&tag(&format!("needs the {} remote (step 1)", a.remote), true));
+        }
+        if let Some(t) = target {
+            ar.set_activatable(true);
+            ar.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+            let ui2 = ui.clone();
+            ar.connect_activated(move |_| show_app(&ui2, t.clone()));
+        }
+        g.add(&ar);
+    }
+    page.append(&g);
+
+    // 3. Graphics.
+    let g = group("3. Graphics", None);
+    let mut install_rows =
+        |g: &adw::PreferencesGroup, title: &str, what: &str, id: &str, branch: &str, need: &str| {
+            let ar = row(title, what);
+            ar.set_subtitle_selectable(false);
+            ar.add_suffix(&tag(need, false));
+            let have: Vec<Inst> = [user, Inst::System]
+                .into_iter()
+                .filter(|inst| d.runtimes.iter().any(|r| r.id == id && r.branch == branch && r.inst() == Some(*inst)))
+                .collect();
+            for inst in &have {
+                ar.add_suffix(&tag(&format!("installed, {}", inst.words()), false));
+            }
+            if have.is_empty() {
+                if !usable("flathub") {
+                    ar.add_suffix(&tag("needs the flathub remote (step 1)", true));
+                } else if let Ok(argv) = commands::install(user, "flathub", id, branch) {
+                    let b = action_button("Install\u{2026}", &argv);
+                    shown.push(commands::display(&argv));
+                    let (ui2, title) = (ui.clone(), title.to_string());
+                    b.connect_clicked(move |_| {
+                        start(&ui2, txn::Spec { title: format!("Install {title}, {}", user.words()), inst: user, argv: argv.clone(), confirmed: false })
+                    });
+                    ar.add_suffix(&b);
+                }
+            }
+            g.add(&ar);
+        };
+    if nvidia.is_some() {
+        g.set_description(Some(
+            "The NVIDIA extension must match the running driver. flatpak normally installs the matching one by \
+             itself on the next update; after a driver upgrade, run Updates.",
+        ));
+    }
+    match &nvidia {
+        Some((v, (gl, gl32))) => {
+            install_rows(&g, &format!("NVIDIA {v}, OpenGL and Vulkan"), gl, gl, gaming::NVIDIA_GL_BRANCH, "needed");
+            install_rows(
+                &g,
+                &format!("NVIDIA {v}, 32-bit"),
+                gl32,
+                gl32,
+                gaming::NVIDIA_GL_BRANCH,
+                if state.wine { "needed for Steam and Wine" } else { "only for Steam and Wine" },
+            );
+        }
+        None => {
+            let ar = row(
+                "No NVIDIA driver loaded",
+                "AMD and Intel use Mesa, which comes with the Flatpak runtime; nothing to add for them.",
+            );
+            ar.set_subtitle_selectable(false);
+            g.add(&ar);
+        }
+    }
+    let layers_title = format!(
+        "Vulkan layers: {}",
+        gaming::LAYERS.iter().map(|(_, name, _)| *name).collect::<Vec<_>>().join(", ")
+    );
+    match layer_plan(&d) {
+        LayerPlan::NoLauncher => {
+            let ar = row(
+                &layers_title,
+                "Optional. They show up here once a launcher that runs games on this computer is installed \
+                 (not GeForce NOW: its games run on NVIDIA's servers).",
+            );
+            ar.set_subtitle_selectable(false);
+            g.add(&ar);
+        }
+        LayerPlan::NoneTaken => {
+            let ar = row(
+                &layers_title,
+                "The metadata of your launchers and their runtimes names no Vulkan layer extension point.",
+            );
+            ar.set_subtitle_selectable(false);
+            g.add(&ar);
+        }
+        LayerPlan::Branches(branches) => {
+            let ar = row(
+                &layers_title,
+                "Optional. A layer works only in the launchers whose runtime takes its branch, so each row \
+                 names them. Install the one for the launcher you play with.",
+            );
+            ar.set_subtitle_selectable(false);
+            g.add(&ar);
+            for (branch, apps) in &branches {
+                for (id, name, what) in gaming::LAYERS {
+                    install_rows(&g, &format!("{name}, for {} (Platform {branch})", apps.join(", ")), what, id, branch, "optional");
+                }
+            }
+        }
+    }
+    page.append(&g);
+
+    // 4. Checks on the Slackware system: read only.
+    let g = group("4. Your system", Some("Only read. Commands that change the system are shown, not run."));
+    let uinput = gaming::uinput();
+    let (title, what, warn) = match uinput {
+        gaming::DevNode::Writable => ("/dev/uinput: you can write to it", "Steam Input can make its virtual controllers.", false),
+        gaming::DevNode::NotWritable => (
+            "/dev/uinput: you cannot write to it",
+            "Steam Input cannot make virtual controllers. Valve's udev rules (steam-devices) give the logged-in user access to it.",
+            true,
+        ),
+        gaming::DevNode::Missing => (
+            "/dev/uinput is missing",
+            "The uinput kernel module is not loaded. As root: modprobe uinput",
+            true,
+        ),
+    };
+    let ar = row(title, what);
+    ar.set_subtitle_selectable(warn);
+    ar.add_suffix(&tag("for controllers", false));
+    ar.add_suffix(&tag(if warn { "check" } else { "ok" }, warn));
+    if uinput == gaming::DevNode::NotWritable {
+        ar.add_suffix(
+            &gtk::LinkButton::builder()
+                .label("steam-devices")
+                .uri("https://github.com/ValveSoftware/steam-devices")
+                .valign(gtk::Align::Center)
+                .build(),
+        );
+    }
+    g.add(&ar);
+    let valve = gaming::valve_controller_rules();
+    let ar = row(
+        if valve { "Valve's controller rules (steam-devices): installed" } else { "Valve's controller rules (steam-devices) are not installed" },
+        if valve {
+            "Steam Input can reach the hidraw device of PlayStation and Switch controllers."
+        } else {
+            "Xbox controllers and plain gamepads work without them. PlayStation and Switch controllers: a user \
+             in the input group (check with id) gets gyro and touchpad through the kernel driver; other users \
+             get only a plain gamepad, and Steam Input cannot reach the hidraw device. \
+             As root: put 60-steam-input.rules from steam-devices in /etc/udev/rules.d/, run \
+             udevadm control --reload-rules && udevadm trigger, and plug the controller in again."
+        },
+    );
+    ar.set_subtitle_selectable(!valve);
+    ar.add_suffix(&tag("for PlayStation and Switch", false));
+    ar.add_suffix(&tag(if valve { "ok" } else { "missing" }, !valve));
+    if !valve {
+        ar.add_suffix(
+            &gtk::LinkButton::builder()
+                .label("steam-devices")
+                .uri("https://github.com/ValveSoftware/steam-devices")
+                .valign(gtk::Align::Center)
+                .build(),
+        );
+    }
+    g.add(&ar);
+    let ntsync = gaming::ntsync();
+    let (title, what, warn) = match ntsync {
+        gaming::DevNode::Writable => (
+            "/dev/ntsync: you can use it",
+            "Wine and Proton use the kernel's NT synchronization; the Steam Flatpak sees it as it is.",
+            false,
+        ),
+        gaming::DevNode::NotWritable => (
+            "/dev/ntsync: you cannot use it",
+            "The device is there but your user cannot open it. Newer kernels make it usable by everyone; \
+             here a udev rule on the system would have to.",
+            true,
+        ),
+        gaming::DevNode::Missing => (
+            "/dev/ntsync is missing",
+            "Wine and Proton can use the kernel's NT synchronization; Slackware has it as a module that is not \
+             loaded by itself. As root: modprobe ntsync (until reboot). To keep it, put the line ntsync in a \
+             file in /etc/modules-load.d/, e.g. echo ntsync > /etc/modules-load.d/ntsync.conf",
+            true,
+        ),
+    };
+    let ar = row(title, what);
+    ar.set_subtitle_selectable(warn);
+    ar.add_suffix(&tag("optional", false));
+    let state = match ntsync {
+        gaming::DevNode::Writable => "ok",
+        gaming::DevNode::NotWritable => "check",
+        gaming::DevNode::Missing => "not loaded",
+    };
+    ar.add_suffix(&tag(state, warn));
+    g.add(&ar);
+    if let Some(n) = gaming::max_map_count() {
+        let low = n < gaming::MAP_COUNT_WANT;
+        let ar = row(
+            &format!("vm.max_map_count = {n}"),
+            &if low {
+                format!(
+                    "Some games crash below {w}. As root: sysctl -w vm.max_map_count={w} (until reboot). To keep it, \
+                     put vm.max_map_count = {w} in a file in /etc/sysctl.d/.",
+                    w = gaming::MAP_COUNT_WANT
+                )
+            } else {
+                "High enough for the games known to need more.".to_string()
+            },
+        );
+        ar.add_suffix(&tag("optional", false));
+        ar.add_suffix(&tag(if low { "low" } else { "ok" }, low));
+        g.add(&ar);
+    }
+    page.append(&g);
+    if !shown.is_empty() {
+        page.append(&commands_footer(&shown));
+    }
+}
+
+/// Which Vulkan layer branches to offer.
+enum LayerPlan {
+    /// No launcher that runs games on this computer is installed.
+    NoLauncher,
+    /// Installed, but none of their runtimes has the extension point.
+    NoneTaken,
+    /// Each branch with the names of the launchers that take it.
+    Branches(Vec<(String, Vec<String>)>),
+}
+
+/// The branches the installed launchers take, read from their metadata files
+/// on disk (the application's first, then its runtime's). When a file cannot
+/// be read, every org.freedesktop.Platform branch in the user's Flatpak is
+/// offered for that launcher instead. Tools and GeForce NOW are left out
+/// (gaming::GameApp::layers).
+fn layer_plan(d: &Data) -> LayerPlan {
+    let mine: Vec<(&Item, &gaming::GameApp)> = d
+        .apps
+        .iter()
+        .filter_map(|i| gaming::APPS.iter().find(|a| a.id == i.id && a.layers).map(|a| (i, a)))
+        .collect();
+    if mine.is_empty() {
+        return LayerPlan::NoLauncher;
+    }
+    let read = |kind: &str, id: &str, arch: &str, branch: &str| -> Option<String> {
+        [Inst::User, Inst::System]
+            .into_iter()
+            .map(|inst| base_of(d, inst).join(kind).join(id).join(arch).join(branch).join("active/metadata"))
+            .find_map(|p| std::fs::read_to_string(p).ok())
+    };
+    let any_platform = || -> Vec<String> {
+        d.runtimes.iter().filter(|r| r.id == gaming::PLATFORM && r.inst() == Some(Inst::User)).map(|r| r.branch.clone()).collect()
+    };
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for (it, app) in mine {
+        let branches = match read("app", &it.id, &it.arch, &it.branch).and_then(|m| gaming::layer_branches(&m, &it.branch)) {
+            Some(b) => b,
+            None => match it.runtime.split('/').collect::<Vec<_>>().as_slice() {
+                [rid, rarch, rbranch] => match read("runtime", rid, rarch, rbranch) {
+                    Some(m) => gaming::layer_branches(&m, rbranch).unwrap_or_default(),
+                    None => any_platform(),
+                },
+                _ => any_platform(),
+            },
+        };
+        for b in branches {
+            // Only real branches; "-extra" ones hold no layers.
+            if commands::valid_branch(&b).is_err() || b.ends_with("extra") {
+                continue;
+            }
+            match out.iter_mut().find(|(have, _)| *have == b) {
+                Some((_, names)) => {
+                    if !names.iter().any(|n| n == app.name) {
+                        names.push(app.name.to_string());
+                    }
+                }
+                None => out.push((b, vec![app.name.to_string()])),
+            }
+        }
+    }
+    out.sort();
+    if out.is_empty() {
+        LayerPlan::NoneTaken
+    } else {
+        LayerPlan::Branches(out)
+    }
+}
+
+/// Removing a remote: flatpak asks [y/n] only when something is still
+/// installed from it, so this asks first in every case.
+fn confirm_remove_remote(ui: &Rc<Ui>, title: &str, argv: Vec<String>) {
+    let dialog = adw::AlertDialog::new(
+        Some(&format!("Remove {title} from your user?")),
+        Some(&format!(
+            "Nothing more will be installed or updated from it. If applications or runtimes are still installed \
+             from it, flatpak lists them and asks whether to remove them too; answer No to keep everything.\n\n{}",
+            commands::display(&argv)
+        )),
+    );
+    dialog.add_responses(&[("cancel", "Cancel"), ("remove", "Remove")]);
+    dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let (ui2, title) = (ui.clone(), title.to_string());
+    dialog.connect_response(None, move |_, resp| {
+        if resp == "remove" {
+            start(&ui2, txn::Spec { title: format!("Remove {title}, {}", Inst::User.words()), inst: Inst::User, argv: argv.clone(), confirmed: false });
+        }
+    });
+    dialog.present(Some(&ui.window));
+}
+
+/// A catalog entry for an application from one remote.
+fn catalog_entry(ui: &Ui, id: &str, remote: &str) -> Option<Entry> {
+    ui.catalog.borrow().as_ref()?.entries.iter().find(|e| e.app.id == id && e.remote == remote).cloned()
+}
+
+/// A button whose tooltip is the command it leads to.
+fn action_button(label: &str, argv: &[String]) -> gtk::Button {
+    gtk::Button::builder()
+        .label(label)
+        .valign(gtk::Align::Center)
+        .tooltip_text(commands::display(argv))
+        .build()
+}
+
+/// remote-add asks nothing, so this asks first, with the exact commands.
+fn confirm_add_remote(ui: &Rc<Ui>, b: &gtk::Button, title: &str, name: &str, add: Vec<String>, catalog: Vec<String>) {
+    let cmds = [commands::display(&add), commands::display(&catalog)];
+    let dialog = adw::AlertDialog::new(
+        Some(&format!("Add {title} for your user?")),
+        Some(&format!(
+            "flatpak downloads the remote's .flatpakrepo file, which gives its address and its signing key, then \
+             the remote's catalog, so its applications show here and in Explore. Nothing is installed. If the \
+             file carries no key, flatpak adds the remote without GPG verification; slacker-flatpak then stops \
+             and says so.\n\n{}",
+            cmds.join("\n")
+        )),
+    );
+    dialog.add_responses(&[("cancel", "Cancel"), ("add", "Add")]);
+    dialog.set_response_appearance("add", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let (ui2, b2, title, name) = (ui.clone(), b.clone(), title.to_string(), name.to_string());
+    dialog.connect_response(None, move |_, resp| {
+        if resp == "add" {
+            run_steps(&ui2, &b2, vec![add.clone(), catalog.clone()], Some(format!("{title} added")), Some(name.clone()));
+        }
+    });
+    dialog.present(Some(&ui.window));
+}
+
+/// Runs commands that ask nothing, one after another, stopping at the first
+/// that fails (its message is shown as flatpak wrote it). Then everything is
+/// read again. With `gpg_check`, after the first command (remote-add) the
+/// user's remote of that name must have GPG verification on, or nothing more
+/// runs: a .flatpakrepo without a key makes flatpak add it without, silently.
+fn run_steps(ui: &Rc<Ui>, b: &gtk::Button, steps: Vec<Vec<String>>, done: Option<String>, gpg_check: Option<String>) {
+    let Some(fp) = ui.data.borrow().flatpak.clone() else { return };
+    b.set_sensitive(false);
+    let ui = ui.clone();
+    glib::spawn_future_local(async move {
+        let mut ok = true;
+        for argv in &steps {
+            let shown = commands::display(argv);
+            toast(&ui, &format!("Running: {shown}"));
+            let out = runner::run(&fp, argv).await;
+            if !out.ok {
+                let why = if out.stderr.trim().is_empty() { "failed without a message" } else { out.stderr.trim() };
+                toast_error(&ui, &format!("{shown}: {why}"));
+                ok = false;
+                break;
+            }
+            if let Some(name) = gpg_check.as_deref().filter(|_| argv == &steps[0]) {
+                let list = runner::run(&fp, &commands::remotes()).await;
+                let unsigned = list.ok
+                    && parse::remotes::parse(&list.stdout)
+                        .iter()
+                        .any(|r| r.name == name && r.installation == Inst::User.label() && r.no_gpg());
+                if unsigned {
+                    toast_error(
+                        &ui,
+                        &format!(
+                            "{name} has no GPG verification (no key in its file). Stopped. Remove: flatpak remote-delete --user {name}"
+                        ),
+                    );
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            if let Some(t) = done {
+                toast(&ui, &t);
+            }
+        }
+        ui.want_check.set(true);
         refresh(&ui);
     });
 }
@@ -2069,6 +2908,10 @@ fn install_dialog(ui: &Rc<Ui>, hit: &Hit, remote: &str) {
     let system = gtk::CheckButton::with_label(&format!("Install into {}", Inst::System.words()));
     system.set_group(Some(&user));
     user.set_active(true);
+    let which = note(
+        "Your user's Flatpak is the usual choice. System-wide only if other users of this computer should have \
+         it too; its remotes must be set up there.",
+    );
     let avail = gtk::Label::builder().xalign(0.0).wrap(true).build();
 
     let buffer = gtk::TextBuffer::new(None);
@@ -2106,7 +2949,7 @@ fn install_dialog(ui: &Rc<Ui>, hit: &Hit, remote: &str) {
         .margin_start(12)
         .margin_end(12)
         .build();
-    for w in [title.upcast_ref::<gtk::Widget>(), user.upcast_ref(), system.upcast_ref(), avail.upcast_ref(), perms_title.upcast_ref(), scroller.upcast_ref(), buttons.upcast_ref()] {
+    for w in [title.upcast_ref::<gtk::Widget>(), user.upcast_ref(), system.upcast_ref(), which.upcast_ref(), avail.upcast_ref(), perms_title.upcast_ref(), scroller.upcast_ref(), buttons.upcast_ref()] {
         content.append(w);
     }
     let tv = adw::ToolbarView::new();

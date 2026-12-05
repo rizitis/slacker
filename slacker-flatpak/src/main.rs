@@ -13,11 +13,13 @@ mod catalog;
 mod install_tests;
 mod checks;
 mod commands;
+mod gaming;
 mod parse;
 mod pty;
 mod runner;
 mod txn;
 mod window;
+mod zoom;
 
 use adw::prelude::*;
 use gtk::glib;
@@ -49,7 +51,17 @@ fn main() -> glib::ExitCode {
         // The icon installed under data/icons; the window manager and the
         // task bar take it from here.
         gtk::Window::set_default_icon_name(APP_ID);
+        if let Some(display) = gtk::gdk::Display::default() {
+            zoom::init(&display);
+        }
     });
-    app.connect_activate(window::build);
+    // GApplication makes the app unique per session: a second start finds
+    // the running one on the session bus, asks it to activate, and exits.
+    // So the window is built only the first time; after that the existing
+    // one is brought forward (as slacker-gui does).
+    app.connect_activate(|app| match app.active_window() {
+        Some(w) => w.present(),
+        None => window::build(app),
+    });
     app.run()
 }

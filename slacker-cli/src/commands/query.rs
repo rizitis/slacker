@@ -492,15 +492,23 @@ fn print_rdeps(cfg: &Config, db: &PkgDb, installed: &[pkg::PkgId], name: &str) -
     let mut not_read: Vec<String> = Vec::new();
     for repo in repos {
         let mut seen: HashSet<String> = HashSet::new();
-        let mut rows: Vec<(&repo::AvailPkg, &'static str)> = Vec::new();
+        let mut rows: Vec<(&repo::AvailPkg, String)> = Vec::new();
         for p in db.packages_of(&repo.name) {
             if !p.required.iter().any(|d| d == name) || !seen.insert(p.id.tag()) {
                 continue;
             }
+            // "other build" says which build is installed and where it came
+            // from, as --tree does: the row is this repo's build, not yours.
             let st = match system::installed_by_name(installed, &p.id.name) {
-                Some(i) if i.tag() == p.id.tag() => "yes",
-                Some(_) => "other build",
-                None => "",
+                Some(i) if i.tag() == p.id.tag() => "yes".to_string(),
+                Some(i) => format!(
+                    "other build ({}-{}-{}, {})",
+                    i.version,
+                    i.arch,
+                    i.build,
+                    crate::installed_source(db, &cfg.tag_priorities, i)
+                ),
+                None => String::new(),
             };
             rows.push((p, st));
         }
@@ -547,12 +555,15 @@ fn print_rdeps(cfg: &Config, db: &PkgDb, installed: &[pkg::PkgId], name: &str) -
                 ui::blue(&format!("{:<1$}", heads[1], w[1])),
                 ui::blue(heads[2])
             );
-            println!("  {}", ui::dim(&"-".repeat(w[0] + w[1] + 4 + "other build".len())));
+            let w2 = rows.iter().map(|(_, st)| st.len()).max().unwrap_or(0).max(heads[2].len());
+            println!("  {}", ui::dim(&"-".repeat(w[0] + w[1] + 4 + w2)));
             for (p, st) in &rows {
-                let st = match *st {
-                    "yes" => ui::green("yes"),
-                    "other build" => ui::yellow("other build"),
-                    _ => String::new(),
+                let st = if st == "yes" {
+                    ui::green(st)
+                } else if st.is_empty() {
+                    String::new()
+                } else {
+                    ui::yellow(st)
                 };
                 println!(
                     "  {}  {}  {}",

@@ -1,3 +1,63 @@
+Version Beta 0.14.5
+=====
+- Update: slacker-flatpak (2.0.0)
+    - New Gaming view, to set up gaming without multilib, for your user:
+      - Next step at the top: the one thing still needed, or "Ready to play"
+      - add, enable or remove Flathub, Flathub Beta and GeForce NOW
+      - install Steam, Heroic, Lutris, Bottles, RetroArch, Prism, Sober,
+        GeForce NOW, and the optional tools ProtonPlus, ProtonUp-Qt,
+        Protontricks and Flatseal
+      - NVIDIA GL and GL32 extensions matched to the running driver
+      - Vulkan layers (MangoHud, gamescope, vkBasalt) for the branch each
+        launcher takes; each row names its launchers
+      - read-only checks with the commands to run as root: /dev/uinput,
+        Valve's controller rules (steam-devices), /dev/ntsync, vm.max_map_count
+    - Reinstall on every installed application's page
+    - Updates are checked by themselves at start and after each change
+      (nothing is updated without Update...)
+    - Open does not start a second copy of a running application; it says so
+    - The install window says which installation is the usual choice
+    - Overview: the XDG_DATA_DIRS warning explains why apps are missing from
+      the menu and how to fix it
+    - Ctrl +/-/0 and Ctrl+wheel zoom, kept in ~/.config/slacker-flatpak/zoom
+    - Fix: a second start brings the open window forward instead of a new one
+    - Updates names the remotes that could not be asked
+    - Updates are also checked after Refresh and remote changes
+    - Explore tiles follow the text size
+    - The change window answers flatpak's "which remote" question with a button per choice
+- Update: slacker-cli
+    - Fix: --dry-run was ignored by update and update gpg, which fetched metadata
+      and pinned keys for real; now they only show what they would do
+      - thanks to @claude
+    - Fix: `update NAME` ignored NAME and checked every repo; `update REPO...`
+      (`lngn` or `@lngn`) now refreshes only the repos named, without asking
+      - thanks to gcosbug
+    - Fix: info --rdeps said only "other build", which read as "not installed
+      from a known repo"; it now names the installed build and where it came
+      from, as info --tree does.
+      - thanks to @gegechris99  #30
+    - Update mirrors: Add FINLAND mirror
+- Update: slacker-gui, slacker-flatpak
+    - pin-project-lite 0.2.18 (yanked) -> 0.2.19
+- Update: wiki
+    - slacker-flatpak: Gaming, Windows games (Proton), game controllers, ntsync,
+      applications not in the menu
+- Update: man pages
+    - slacker.8: SEE ALSO slacker-flatpak(1)
+    - Added man/man1/slacker-flatpak.1
+
+- General Notes:
+    - slacker has a Matrix room and a Discord channel: questions, bug reports, ideas.
+      - **Matrix**
+        - Room: `#slacker:slackware.nl`
+        - Web: https://element.slackware.nl/#/room/#slacker:slackware.nl
+        - Any Matrix client: https://matrix.to/#/#slacker:slackware.nl
+        - The Matrix room is public and the history is readable.
+      - **Discord**
+        - Server: Slackware Linux Community
+        - Invite: https://discord.gg/EbzzdxK9mG
+---
+
 Version Beta 0.14.4
 =====
 

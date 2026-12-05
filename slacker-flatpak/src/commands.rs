@@ -78,6 +78,45 @@ pub fn remote_enable(inst: Inst, remote: &str, enable: bool) -> Result<Vec<Strin
     Ok(args(&["remote-modify", inst.flag(), if enable { "--enable" } else { "--disable" }, remote]))
 }
 
+/// `flatpak remote-add --user|--system --if-not-exists NAME FILE`, FILE an
+/// https .flatpakrepo (it carries the URL and the key). flatpak asks nothing
+/// here, so the caller asks first. Never --no-gpg-verify.
+pub fn remote_add(inst: Inst, name: &str, repo_file: &str) -> Result<Vec<String>, String> {
+    valid_remote(name)?;
+    let ok = repo_file
+        .strip_prefix("https://")
+        .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        && repo_file.ends_with(".flatpakrepo")
+        && repo_file.bytes().all(|b| b.is_ascii_graphic());
+    if !ok {
+        return Err(format!("not an https .flatpakrepo address: {repo_file:?}"));
+    }
+    Ok(args(&["remote-add", inst.flag(), "--if-not-exists", name, repo_file]))
+}
+
+/// `flatpak update --appstream --user|--system REMOTE`: downloads the
+/// remote's catalog (names, icons), which remote-add does not. Installs
+/// nothing.
+pub fn update_appstream(inst: Inst, remote: &str) -> Result<Vec<String>, String> {
+    valid_remote(remote)?;
+    Ok(args(&["update", "--appstream", inst.flag(), remote]))
+}
+
+/// `flatpak remote-delete --user|--system NAME`. Never --force: when
+/// something is still installed from it, flatpak lists it and asks [y/n]
+/// whether to remove that too, so this runs in the transaction window.
+pub fn remote_delete(inst: Inst, name: &str) -> Result<Vec<String>, String> {
+    valid_remote(name)?;
+    Ok(args(&["remote-delete", inst.flag(), name]))
+}
+
+/// `flatpak install --reinstall --user|--system REMOTE ID//BRANCH`: removes
+/// and installs it again from its remote; flatpak lists it and asks.
+pub fn reinstall(inst: Inst, remote: &str, id: &str, branch: &str) -> Result<Vec<String>, String> {
+    valid_remote(remote)?;
+    Ok(args(&["install", "--reinstall", inst.flag(), remote, &app_ref(id, branch)?]))
+}
+
 /// `flatpak info --show-permissions --user|--system ID//BRANCH`.
 pub fn permissions(inst: Inst, id: &str, branch: &str) -> Result<Vec<String>, String> {
     Ok(args(&["info", "--show-permissions", inst.flag(), &app_ref(id, branch)?]))
@@ -158,6 +197,12 @@ pub fn run_app(inst: Inst, id: &str, branch: &str) -> Result<Vec<String>, String
 }
 
 /// `flatpak pin --user|--system`: which runtimes are kept on purpose.
+/// `flatpak ps --columns=application`: the applications running now, one
+/// line per instance. Reads only.
+pub fn running() -> Vec<String> {
+    args(&["ps", "--columns=application"])
+}
+
 pub fn pins(inst: Inst) -> Vec<String> {
     args(&["pin", inst.flag()])
 }
@@ -295,6 +340,37 @@ mod tests {
     }
 
     #[test]
+    fn remotes_are_added_only_from_https_repo_files() {
+        assert_eq!(
+            display(&remote_add(Inst::User, "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo").unwrap()),
+            "flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
+        );
+        for bad in [
+            "http://dl.flathub.org/repo/flathub.flatpakrepo",
+            "file:///tmp/x.flatpakrepo",
+            "https://",
+            "https:///x.flatpakrepo",
+            "https://example.org/repo",
+            "https://example.org/a b.flatpakrepo",
+            "--no-gpg-verify",
+        ] {
+            assert!(remote_add(Inst::User, "x", bad).is_err(), "{bad}");
+        }
+        assert!(remote_add(Inst::User, "--no-gpg-verify", "https://example.org/x.flatpakrepo").is_err());
+        let a = remote_add(Inst::System, "GeForceNOW", "https://example.org/g.flatpakrepo").unwrap();
+        assert!(!a.iter().any(|x| x == "--no-gpg-verify" || x == "-y" || x == "--noninteractive"));
+        assert_eq!(display(&update_appstream(Inst::User, "GeForceNOW").unwrap()), "flatpak update --appstream --user GeForceNOW");
+        assert!(update_appstream(Inst::User, "-x").is_err());
+        assert_eq!(display(&remote_delete(Inst::User, "GeForceNOW").unwrap()), "flatpak remote-delete --user GeForceNOW");
+        assert!(remote_delete(Inst::User, "--force").is_err());
+        assert_eq!(
+            display(&reinstall(Inst::System, "flathub", "com.valvesoftware.Steam", "stable").unwrap()),
+            "flatpak install --reinstall --system flathub com.valvesoftware.Steam//stable"
+        );
+        assert!(reinstall(Inst::User, "flathub", "--x", "stable").is_err());
+    }
+
+    #[test]
     fn unused_data_is_left_to_flatpak_to_find_and_ask_about() {
         let a = delete_unused_data();
         assert_eq!(display(&a), "flatpak uninstall --delete-data");
@@ -315,6 +391,7 @@ mod tests {
         assert_eq!(display(&repair_check(Inst::User)), "flatpak repair --user --dry-run");
         assert!(repair_check(Inst::System).iter().any(|a| a == "--dry-run"));
         assert_eq!(display(&repair(Inst::User)), "flatpak repair --user");
+        assert_eq!(display(&running()), "flatpak ps --columns=application");
         assert!(run_app(Inst::User, "org.gnome.baobab", "-x").is_err());
         assert_eq!(
             display(&install(Inst::User, "flathub", "org.gnome.baobab", "stable").unwrap()),
@@ -332,6 +409,8 @@ mod tests {
     fn changes_never_answer_for_the_user() {
         let all = [
             install(Inst::User, "flathub", "org.gnome.baobab", "stable").unwrap(),
+            reinstall(Inst::User, "flathub", "org.gnome.baobab", "stable").unwrap(),
+            remote_delete(Inst::User, "flathub").unwrap(),
             update(Inst::User),
             update(Inst::System),
             uninstall(Inst::User, "org.vinegarhq.Sober", "stable").unwrap(),
@@ -339,7 +418,7 @@ mod tests {
             repair(Inst::User),
         ];
         for a in &all {
-            for forbidden in ["-y", "--assumeyes", "--noninteractive", "--delete-data", "--no-gpg-verify"] {
+            for forbidden in ["-y", "--assumeyes", "--noninteractive", "--delete-data", "--no-gpg-verify", "--force"] {
                 assert!(!a.iter().any(|x| x == forbidden), "{forbidden} in {a:?}");
             }
         }

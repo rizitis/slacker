@@ -117,9 +117,36 @@ runs the slacker binary, reads what slacker prints, and lays it out.
 1. Explore to flathub and more remotes
 2. search, install, remove, run flatpaks
 
+![slacker-flatpak](./slacker-flatpak/slacker-flatpak.png)
+
+-  **Gaming**: set up gaming on Slackware **without multilib**, from one place.
+   Add Flathub and NVIDIA's GeForce NOW remote with one click, install Steam,
+   Heroic, Lutris, Bottles, ProtonPlus, Protontricks, Flatseal, RetroArch and
+   more, check the NVIDIA GL extensions and the MangoHud, gamescope and vkBasalt
+   Vulkan layers, and see what your
+   system still needs (`/dev/uinput`, Valve's controller rules, `/dev/ntsync`,
+   `vm.max_map_count`).
+   The launchers bring their 32-bit libraries as Flatpak runtime extensions, not
+   from Slackware.
+   Wine and Proton run better with the kernel's NT synchronization; Slackware
+   has it as a module that is not loaded by itself. As root, `modprobe ntsync`
+   loads it until reboot, and `echo ntsync > /etc/modules-load.d/ntsync.conf`
+   loads it at every boot.
+   Xbox controllers work as they are. PlayStation and Switch controllers get
+   gyro and touchpad as they are for a user in the `input` group; other users
+   need Valve's [steam-devices](https://github.com/ValveSoftware/steam-devices)
+   udev rules for them (see the wiki).
+   
+   ![slacker-flatpak](./slacker-flatpak/gaming.png)
+   
+   ![slacker-flatpak](./slacker-flatpak/nvidia.png)
+
+Every change is a plain `flatpak` command, shown before it runs; flatpak asks
+its own `[Y/n]`. See [Slacker Flatpak](https://forge.slackware.nl/rizitis/slacker/wiki/Slacker-Flatpak) in the wiki.
+
 <!-- αυτή η γραμμή δεν φαίνεται  ![repos](./slacker-gui/dev-docs/slacker-2.png) -->
 
-![slacker-flatpak](./slacker-flatpak/slacker-flatpak.png)
+
 ---
 
 ---
@@ -131,6 +158,23 @@ NO, it doesn't need to. The reasons:
 1. if we're talking about SBo there are already excellent tools for that, so there's no reason for anything new.
 2. if we're talking about the official slackbuilds of the distribution, it's still not needed.
 They would be needed or  to be more precise, it would make sense if the dependencies were officially part and prerequisite of every slackbuild. The philosophy of the distribution is different from that, so there's no need for a slacker-src nor would it have anything to offer...
+
+---
+
+## Chat
+
+slacker has a Matrix room and a Discord channel: questions, bug reports, ideas.
+
+**Matrix**
+- Room: `#slacker:slackware.nl`
+- Web: https://element.slackware.nl/#/room/#slacker:slackware.nl
+- Any Matrix client: https://matrix.to/#/#slacker:slackware.nl
+
+The Matrix room is public and the history is readable without joining.
+
+**Discord**
+- Server: Slackware Linux Community
+- Invite: https://discord.gg/EbzzdxK9mG
 
 ---
 
