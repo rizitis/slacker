@@ -121,8 +121,9 @@ runs the slacker binary, reads what slacker prints, and lays it out.
 
 -  **Gaming**: set up gaming on Slackware **without multilib**, from one place.
    Add Flathub and NVIDIA's GeForce NOW remote with one click, install Steam,
-   Heroic, Lutris, Bottles, ProtonPlus, RetroArch and more, check the NVIDIA GL
-   extensions and the MangoHud and gamescope Vulkan layers, and see what your
+   Heroic, Lutris, Bottles, ProtonPlus, Protontricks, Flatseal, RetroArch and
+   more, check the NVIDIA GL extensions and the MangoHud, gamescope and vkBasalt
+   Vulkan layers, and see what your
    system still needs (`/dev/uinput`, `vm.max_map_count`).
    The launchers bring their 32-bit libraries as Flatpak runtime extensions, not
    from Slackware.

@@ -54,7 +54,8 @@
   είναι πακέτα Slackware και δεν ανακατεύονται με αυτά.
 - Δεν γράφει ποτέ το ίδιο σε αρχεία του flatpak (`/var/lib/flatpak`,
   `~/.local/share/flatpak`, `/etc/flatpak`). Κάθε αλλαγή γίνεται με εντολή `flatpak`.
-- Δεν αλλάζει δικαιώματα εφαρμογών (overrides). Αυτό είναι άλλο εργαλείο (π.χ. Flatseal).
+- Δεν αλλάζει δικαιώματα εφαρμογών (overrides). Αυτό είναι άλλο εργαλείο (π.χ. Flatseal,
+  που από 2026-12-05 προσφέρεται ως tool στην όψη Gaming).
 - Δεν ανοίγει αρχεία `.flatpakref` / `.flatpakrepo` από το web, γιατί προσθέτουν
   remotes χωρίς να το καταλάβει ο χρήστης. (Εξαίρεση από 2026-12-03: τα τρία
   σταθερά `.flatpakrepo` της όψης Gaming, με επιβεβαίωση και την εντολή μπροστά
@@ -137,7 +138,8 @@
     παραπέμπει στο wiki. Στο wiki νέα ενότητα «Applications not in the menu»
     με τρεις λύσεις (Plasma για τον χρήστη, `pam_env.conf` για όλους με ρητή
     σημείωση ότι αλλάζει ρύθμιση του συστήματος, `.xinitrc`/session script).
-  - Ανοιχτό: αν η προειδοποίηση θα μετράει στο banner (τώρα μετράει).
+  - (2026-12-05, r-tz) Κλειστό: το fix του Plasma δούλεψε σε άλλο PC· το
+    θέμα δεν ξανανοίγει. Η προειδοποίηση μένει όπως είναι (μετράει στο banner).
 - **Χωρίς systemd** δεν υπάρχουν οι αυτόματες ενημερώσεις που έχουν άλλες
   διανομές. Αυτό είναι σύμφωνο με το ότι οι ενημερώσεις γίνονται μόνο όταν τις ζητήσει ο χρήστης.
 - **Διπλές εγκαταστάσεις** (η περίπτωση του Sober): η ίδια εφαρμογή σε user και
@@ -399,12 +401,21 @@ slacker-flatpak/
 - Τι ακριβώς χρειάζεται sudo στο pc του γιου σου (εκκρεμεί ο έλεγχος εκεί).
 - (Gaming) Αν ένα runtime extension (NVIDIA GL, Vulkan layer) εγκατεστημένο στο
   system-wide το βρίσκει εφαρμογή του user. Η όψη Gaming το μετράει ως
-  «installed» αν υπάρχει σε οποιαδήποτε εγκατάσταση.
-- (Gaming) Αν το `.flatpakrepo` της NVIDIA έχει `GPGKey`. Δεν μπόρεσα να το
-  κατεβάσω. Αν δεν έχει, το Add σταματά μετά το remote-add και το λέει (ενότητα 12).
-- (Gaming) Αν το GL32 εγκαθίσταται μόνο του με το `flatpak update` όπως το GL.
+  «installed» αν υπάρχει σε οποιαδήποτε εγκατάσταση. (2026-12-05: στο σύστημα
+  του r-tz το GL της NVIDIA είναι και στις δύο, οπότε δεν φάνηκε· δεν αξίζει
+  να σβηστεί το αντίγραφο του user για να το μάθουμε.)
 
 Ελέγχθηκαν:
+- **(2026-12-05) `.flatpakrepo` της NVIDIA:** έχει `GPGKey`, άρα το remote
+  GeForceNOW μπαίνει με έλεγχο υπογραφής.
+- **(2026-12-05) GL32:** δεν χρειάζεται δικό του βήμα. Το `flatpak install` του
+  Steam (σύστημα r-tz, οδηγός 595.99.02) έφερε μόνο του `Compat.i386`,
+  `GL32.default` (26.08, 26.08-extra) και `GL32.nvidia-595-99-02//1.4`. Μέσα στο
+  sandbox του Steam φαίνονται τα `/usr/lib/x86_64-linux-gnu/GL/nvidia-595-99-02`
+  και `/usr/lib/i386-linux-gnu/GL/nvidia-595-99-02`. Το Next step έδειξε
+  «Ready to play».
+- **(2026-12-05) IDs:** Sober, Prism, Protontricks, Flatseal υπάρχουν στο Flathub.
+  Τα MangoHud, gamescope, vkBasalt έχουν branch 26.08 (και παλιότερα).
 - **`libflatpak` crate:** συντηρείται (0.7.0, Νοέμβριος 2025), αλλά εξαρτάται
   από glib/gio 0.21, ενώ το gtk4 0.11 φέρνει glib 0.22. Δεν ταιριάζει· μένουμε στο CLI.
 - **Πακέτο του conraid:** χτίζεται με τις προεπιλογές του upstream. Το rule για
@@ -573,3 +584,40 @@ its remotes must be set up there.» (απόφαση r-tz).
 flatpak ρωτάει «Which do you want to install (0 to abort)? [0-2]», που το
 παράθυρο συναλλαγής δεν απαντά (μόνο Stop). Το είδαμε στη δοκιμή με δύο remotes
 στο ίδιο repo.
+
+### Τρίτος γύρος (2026-12-05)
+
+Αφορμή: λίστα προτάσεων από άλλο AI, που ο r-tz ζήτησε να αξιολογηθεί.
+Αποφάσεις r-tz:
+
+- **Νέα tools** (`Kind::Tool`, optional): **Protontricks**
+  (`com.github.Matoking.protontricks`) και **Flatseal**
+  (`com.github.tchx84.Flatseal`). Το Flatseal επειδή το slacker-flatpak μόνο
+  δείχνει δικαιώματα· για βιβλιοθήκη Steam σε άλλο δίσκο ή για το
+  Protontricks χρειάζεται κάτι που τα αλλάζει.
+- **Νέο layer: vkBasalt** (`org.freedesktop.Platform.VulkanLayer.vkBasalt`,
+  `ENABLE_VKBASALT=1 %command%`). Ίδια branches με το MangoHud.
+- **Όχι** SteamTinkerLaunch και Boxtron: είναι extensions του Steam
+  (`com.valvesoftware.Steam.Utility.*` / `CompatibilityTool.*`), όχι εφαρμογές,
+  και τα εγκαθιστά ήδη το ProtonUp-Qt.
+- Ο τίτλος «Vulkan layers: …» φτιάχνεται από τη λίστα `LAYERS`, όχι με το χέρι.
+- **Κάθε γραμμή layer λέει για ποιον launcher είναι:** «MangoHud, for Steam
+  (Platform 26.08)», με μια γραμμή εξήγησης από πάνω («A layer works only in the
+  launchers whose runtime takes its branch… Install the one for the launcher you
+  play with.»). Αφορμή: ο r-tz έβαλε το MangoHud 24.08, που ήταν για το GeForce
+  NOW (runtime 24.08), και το Steam (26.08) δεν το έβλεπε.
+- **Νέο πεδίο `GameApp::layers`:** true για τους launchers εκτός του GeForce
+  NOW (τα παιχνίδια του τρέχουν στους servers της NVIDIA). Τα tools και το
+  GeForce NOW δεν φέρνουν γραμμές layers. Αν ένα metadata δεν διαβάζεται,
+  προσφέρονται όλα τα branches του Platform στο user, με το όνομα αυτού του
+  launcher.
+- Ελέγχθηκε στο σύστημα του r-tz: MangoHud 26.08 από τη γραμμή «for Steam» →
+  `/usr/lib/extensions/vulkan/MangoHud` μέσα στο Steam. Η αφαίρεση layer γίνεται
+  από το Installed (Show runtimes) και δούλεψε.
+- **Γραμμές progress στο παράθυρο συναλλαγής: μένουν όπως είναι** (απόφαση
+  r-tz). Με `FLATPAK_FANCY_OUTPUT=0` το flatpak γράφει κάθε ενημέρωση progress
+  σε νέα γραμμή (`\r\n`, ελέγχθηκε με flatpak 1.14.6)· σε αργή σύνδεση γίνονται
+  εκατοντάδες. Η πρόταση να κρατιέται μία γραμμή ανά βήμα απορρίφθηκε.
+- Θέση r-tz: το αν τρέχει ένα παιχνίδι είναι δουλειά του Steam, του Proton, του
+  οδηγού και του flatpak. Δική μας δουλειά είναι να εγκαθίστανται τα σωστά
+  πράγματα με τις σωστές εντολές, και αυτό ελέγχθηκε.

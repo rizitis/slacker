@@ -69,6 +69,9 @@ pub struct GameApp {
     /// Runs Windows games through Wine or Proton, which needs the 32-bit GL
     /// extension.
     pub wine: bool,
+    /// Runs games on this computer, so the Vulkan layers can apply to it.
+    /// Tools do not, and GeForce NOW only shows a video stream.
+    pub layers: bool,
 }
 
 pub const APPS: &[GameApp] = &[
@@ -81,6 +84,7 @@ pub const APPS: &[GameApp] = &[
         branch: "stable",
         kind: Kind::Launcher,
         wine: true,
+        layers: true,
     },
     GameApp {
         id: "com.heroicgameslauncher.hgl",
@@ -91,6 +95,7 @@ pub const APPS: &[GameApp] = &[
         branch: "stable",
         kind: Kind::Launcher,
         wine: true,
+        layers: true,
     },
     GameApp {
         id: "net.lutris.Lutris",
@@ -101,6 +106,7 @@ pub const APPS: &[GameApp] = &[
         branch: "stable",
         kind: Kind::Launcher,
         wine: true,
+        layers: true,
     },
     GameApp {
         id: "com.usebottles.bottles",
@@ -111,6 +117,7 @@ pub const APPS: &[GameApp] = &[
         branch: "stable",
         kind: Kind::Launcher,
         wine: true,
+        layers: true,
     },
     GameApp {
         id: "com.vysp3r.ProtonPlus",
@@ -121,6 +128,7 @@ pub const APPS: &[GameApp] = &[
         branch: "stable",
         kind: Kind::Tool,
         wine: false,
+        layers: false,
     },
     GameApp {
         id: "net.davidotek.pupgui2",
@@ -131,6 +139,29 @@ pub const APPS: &[GameApp] = &[
         branch: "stable",
         kind: Kind::Tool,
         wine: false,
+        layers: false,
+    },
+    GameApp {
+        id: "com.github.Matoking.protontricks",
+        name: "Protontricks",
+        what: "Runs Winetricks in a Steam game's Proton prefix, for the extra Windows libraries some games need.",
+        pick: "Not needed to play. Steam libraries outside Steam's own folder need a filesystem permission (Flatseal).",
+        remote: "flathub",
+        branch: "stable",
+        kind: Kind::Tool,
+        wine: false,
+        layers: false,
+    },
+    GameApp {
+        id: "com.github.tchx84.Flatseal",
+        name: "Flatseal",
+        what: "Shows and changes the permissions of installed Flatpak applications.",
+        pick: "Not needed to play. Use it to give Steam or Protontricks a game library on another disk.",
+        remote: "flathub",
+        branch: "stable",
+        kind: Kind::Tool,
+        wine: false,
+        layers: false,
     },
     GameApp {
         id: "org.libretro.RetroArch",
@@ -141,6 +172,7 @@ pub const APPS: &[GameApp] = &[
         branch: "stable",
         kind: Kind::Launcher,
         wine: false,
+        layers: true,
     },
     GameApp {
         id: "org.prismlauncher.PrismLauncher",
@@ -151,6 +183,7 @@ pub const APPS: &[GameApp] = &[
         branch: "stable",
         kind: Kind::Launcher,
         wine: false,
+        layers: true,
     },
     GameApp {
         id: "org.vinegarhq.Sober",
@@ -161,6 +194,7 @@ pub const APPS: &[GameApp] = &[
         branch: "stable",
         kind: Kind::Launcher,
         wine: false,
+        layers: true,
     },
     GameApp {
         id: "com.nvidia.geforcenow",
@@ -171,6 +205,7 @@ pub const APPS: &[GameApp] = &[
         branch: "master",
         kind: Kind::Launcher,
         wine: false,
+        layers: false,
     },
 ];
 
@@ -185,6 +220,11 @@ pub const LAYERS: &[(&str, &str, &str)] = &[
         "org.freedesktop.Platform.VulkanLayer.gamescope",
         "gamescope",
         "Valve's micro-compositor: scaling, frame limit, HDR. Steam: gamescope -- %command%.",
+    ),
+    (
+        "org.freedesktop.Platform.VulkanLayer.vkBasalt",
+        "vkBasalt",
+        "Post-processing: sharpening (CAS), FXAA, SMAA. Steam: ENABLE_VKBASALT=1 %command% in a game's launch options.",
     ),
 ];
 
@@ -355,8 +395,10 @@ mod tests {
             assert!(REMOTES.iter().any(|r| r.name == a.remote), "{} from an unknown remote", a.id);
             // A tool is never the thing that makes the page say "ready".
             assert!(!(a.kind == Kind::Tool && a.wine), "{}", a.id);
+            assert!(!(a.kind == Kind::Tool && a.layers), "{}", a.id);
         }
         assert!(APPS.iter().any(|a| a.kind == Kind::Launcher && a.wine));
+        assert!(!APPS.iter().any(|a| a.id == "com.nvidia.geforcenow" && a.layers));
         for (id, _, _) in LAYERS {
             assert!(commands::valid_id(id).is_ok(), "{id}");
             assert!(id.starts_with(&format!("{PLATFORM}.VulkanLayer.")));

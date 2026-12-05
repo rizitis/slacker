@@ -2444,24 +2444,39 @@ fn render_gaming(ui: &Rc<Ui>) {
             g.add(&ar);
         }
     }
+    let layers_title = format!(
+        "Vulkan layers: {}",
+        gaming::LAYERS.iter().map(|(_, name, _)| *name).collect::<Vec<_>>().join(", ")
+    );
     match layer_plan(&d) {
         LayerPlan::NoLauncher => {
-            let ar = row("Vulkan layers: MangoHud, gamescope", "Optional. They show up here once a launcher is installed.");
+            let ar = row(
+                &layers_title,
+                "Optional. They show up here once a launcher that runs games on this computer is installed \
+                 (not GeForce NOW: its games run on NVIDIA's servers).",
+            );
             ar.set_subtitle_selectable(false);
             g.add(&ar);
         }
         LayerPlan::NoneTaken => {
             let ar = row(
-                "Vulkan layers: MangoHud, gamescope",
+                &layers_title,
                 "The metadata of your launchers and their runtimes names no Vulkan layer extension point.",
             );
             ar.set_subtitle_selectable(false);
             g.add(&ar);
         }
         LayerPlan::Branches(branches) => {
-            for branch in &branches {
+            let ar = row(
+                &layers_title,
+                "Optional. A layer works only in the launchers whose runtime takes its branch, so each row \
+                 names them. Install the one for the launcher you play with.",
+            );
+            ar.set_subtitle_selectable(false);
+            g.add(&ar);
+            for (branch, apps) in &branches {
                 for (id, name, what) in gaming::LAYERS {
-                    install_rows(&g, &format!("{name}, for Platform {branch}"), what, id, branch, "optional");
+                    install_rows(&g, &format!("{name}, for {} (Platform {branch})", apps.join(", ")), what, id, branch, "optional");
                 }
             }
         }
@@ -2524,19 +2539,25 @@ fn render_gaming(ui: &Rc<Ui>) {
 
 /// Which Vulkan layer branches to offer.
 enum LayerPlan {
-    /// No launcher or tool from the list is installed.
+    /// No launcher that runs games on this computer is installed.
     NoLauncher,
     /// Installed, but none of their runtimes has the extension point.
     NoneTaken,
-    Branches(Vec<String>),
+    /// Each branch with the names of the launchers that take it.
+    Branches(Vec<(String, Vec<String>)>),
 }
 
-/// The branches the installed gaming applications take, read from their
-/// metadata files on disk (the application's first, then its runtime's).
-/// When a file cannot be read, every org.freedesktop.Platform branch in the
-/// user's Flatpak is offered instead.
+/// The branches the installed launchers take, read from their metadata files
+/// on disk (the application's first, then its runtime's). When a file cannot
+/// be read, every org.freedesktop.Platform branch in the user's Flatpak is
+/// offered for that launcher instead. Tools and GeForce NOW are left out
+/// (gaming::GameApp::layers).
 fn layer_plan(d: &Data) -> LayerPlan {
-    let mine: Vec<&Item> = d.apps.iter().filter(|i| gaming::APPS.iter().any(|a| a.id == i.id)).collect();
+    let mine: Vec<(&Item, &gaming::GameApp)> = d
+        .apps
+        .iter()
+        .filter_map(|i| gaming::APPS.iter().find(|a| a.id == i.id && a.layers).map(|a| (i, a)))
+        .collect();
     if mine.is_empty() {
         return LayerPlan::NoLauncher;
     }
@@ -2546,32 +2567,37 @@ fn layer_plan(d: &Data) -> LayerPlan {
             .map(|inst| base_of(d, inst).join(kind).join(id).join(arch).join(branch).join("active/metadata"))
             .find_map(|p| std::fs::read_to_string(p).ok())
     };
-    let mut out: Vec<String> = Vec::new();
-    let mut unknown = false;
-    for it in mine {
-        if let Some(b) = read("app", &it.id, &it.arch, &it.branch).and_then(|m| gaming::layer_branches(&m, &it.branch)) {
-            out.extend(b);
-            continue;
-        }
-        let parts: Vec<&str> = it.runtime.split('/').collect();
-        let [rid, rarch, rbranch] = parts.as_slice() else {
-            unknown = true;
-            continue;
+    let any_platform = || -> Vec<String> {
+        d.runtimes.iter().filter(|r| r.id == gaming::PLATFORM && r.inst() == Some(Inst::User)).map(|r| r.branch.clone()).collect()
+    };
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for (it, app) in mine {
+        let branches = match read("app", &it.id, &it.arch, &it.branch).and_then(|m| gaming::layer_branches(&m, &it.branch)) {
+            Some(b) => b,
+            None => match it.runtime.split('/').collect::<Vec<_>>().as_slice() {
+                [rid, rarch, rbranch] => match read("runtime", rid, rarch, rbranch) {
+                    Some(m) => gaming::layer_branches(&m, rbranch).unwrap_or_default(),
+                    None => any_platform(),
+                },
+                _ => any_platform(),
+            },
         };
-        match read("runtime", rid, rarch, rbranch) {
-            Some(m) => out.extend(gaming::layer_branches(&m, rbranch).unwrap_or_default()),
-            None => unknown = true,
+        for b in branches {
+            // Only real branches; "-extra" ones hold no layers.
+            if commands::valid_branch(&b).is_err() || b.ends_with("extra") {
+                continue;
+            }
+            match out.iter_mut().find(|(have, _)| *have == b) {
+                Some((_, names)) => {
+                    if !names.iter().any(|n| n == app.name) {
+                        names.push(app.name.to_string());
+                    }
+                }
+                None => out.push((b, vec![app.name.to_string()])),
+            }
         }
     }
-    if unknown {
-        out.extend(
-            d.runtimes.iter().filter(|r| r.id == gaming::PLATFORM && r.inst() == Some(Inst::User)).map(|r| r.branch.clone()),
-        );
-    }
-    // Only real branches; "-extra" ones hold no layers.
-    out.retain(|b| commands::valid_branch(b).is_ok() && !b.ends_with("extra"));
     out.sort();
-    out.dedup();
     if out.is_empty() {
         LayerPlan::NoneTaken
     } else {

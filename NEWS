@@ -9,8 +9,12 @@
         - Server: Slackware Linux Community
         - Invite: https://discord.gg/EbzzdxK9mG
 - Update:slacker-flatpak
-    - Νew Gaming view: add Flathub, Flathub Beta and GeForce NOW for your user, install
-      Steam,Heroic, Lutris, Bottles, Proton tools and more, check NVIDIA GL and Vulkan layers(MangoHud, gamescope), no multilib needed.
+    - New Gaming view: add Flathub, Flathub Beta and GeForce NOW for your user, install
+      Steam, Heroic, Lutris, Bottles, Proton tools and more, check NVIDIA GL and Vulkan
+      layers (MangoHud, gamescope, vkBasalt), no multilib needed.
+    - Gaming: Protontricks and Flatseal added as optional tools
+    - Gaming: each Vulkan layer row names the launchers it is for; GeForce NOW
+      and the tools get no layers
     - Ctrl +/-/0 and Ctrl+wheel zoom, kept in ~/.config/slacker-flatpak/zoom
     - Fix: a second start brings the open window forward instead of a new one
 - Update: slacker-cli
