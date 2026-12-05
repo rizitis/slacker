@@ -1,14 +1,6 @@
-- Note:
-    - slacker has a Matrix room and a Discord channel: questions, bug reports, ideas.
-      - **Matrix**
-        - Room: `#slacker:slackware.nl`
-        - Web: https://element.slackware.nl/#/room/#slacker:slackware.nl
-        - Any Matrix client: https://matrix.to/#/#slacker:slackware.nl
-        - The Matrix room is public and the history is readable.
-      - **Discord**
-        - Server: Slackware Linux Community
-        - Invite: https://discord.gg/EbzzdxK9mG
-- Update: slacker-flatpak
+Version Beta 0.14.5
+=====
+- Update: slacker-flatpak (2.0.0)
     - New Gaming view, to set up gaming without multilib, for your user:
       - Next step at the top: the one thing still needed, or "Ready to play"
       - add, enable or remove Flathub, Flathub Beta and GeForce NOW
@@ -29,6 +21,10 @@
       the menu and how to fix it
     - Ctrl +/-/0 and Ctrl+wheel zoom, kept in ~/.config/slacker-flatpak/zoom
     - Fix: a second start brings the open window forward instead of a new one
+    - Updates names the remotes that could not be asked
+    - Updates are also checked after Refresh and remote changes
+    - Explore tiles follow the text size
+    - The change window answers flatpak's "which remote" question with a button per choice
 - Update: slacker-cli
     - Fix: --dry-run was ignored by update and update gpg, which fetched metadata
       and pinned keys for real; now they only show what they would do
@@ -49,6 +45,17 @@
 - Update: man pages
     - slacker.8: SEE ALSO slacker-flatpak(1)
     - Added man/man1/slacker-flatpak.1
+
+- General Notes:
+    - slacker has a Matrix room and a Discord channel: questions, bug reports, ideas.
+      - **Matrix**
+        - Room: `#slacker:slackware.nl`
+        - Web: https://element.slackware.nl/#/room/#slacker:slackware.nl
+        - Any Matrix client: https://matrix.to/#/#slacker:slackware.nl
+        - The Matrix room is public and the history is readable.
+      - **Discord**
+        - Server: Slackware Linux Community
+        - Invite: https://discord.gg/EbzzdxK9mG
 ---
 
 Version Beta 0.14.4

@@ -1,14 +1,21 @@
 # slacker-flatpak: πρόταση σχεδιασμού
 
-Κατάσταση: **πειραματικό, 2.0.0** (Cargo.toml και Cargo.lock, 2026-12-03). Αποφασισμένα είναι μόνο όσα γράφει η
-ενότητα 1. Όλα τα υπόλοιπα είναι προτάσεις μου και θέλουν τη δική σου απόφαση.
+Κατάσταση: **2.0.0** (Cargo.toml και Cargo.lock, 2026-12-03). **Δεν είναι πια πειραματικό**
+(απόφαση r-tz, 2026-12-05). Αποφασισμένα είναι όσα γράφει η ενότητα 1 και όσα
+σημειώνονται «απόφαση r-tz» στις υπόλοιπες.
 Η ενότητα 9 μαζεύει τις ερωτήσεις, η 10 όσα δεν ξέρω, η 12 το Gaming.
 
 ---
 
 ## 1. Αποφασισμένα
 
-- Ξεχωριστό, πειραματικό GUI. Αφού δοκιμαστεί, αποφασίζουμε αν θα ενωθεί με το slacker-gui.
+- Ξεχωριστό πρόγραμμα (δικό του binary και παράθυρο). **Δεν θα ενωθεί ποτέ
+  με τον κώδικα του slacker-gui** (απόφαση r-tz, 2026-12-05)· ούτε κουμπί από
+  το ένα στο άλλο (2026-11-15). Δεν είναι πια πειραματικό (2026-12-05).
+- **Πακετάρισμα (r-tz):** τρία source tarballs, `slacker-cli-*` (μόνο cli),
+  `slacker-*` (cli + gui), `slacker-flatpak-*` (cli + gui + flatpak). Όλα
+  φτιάχνουν το ίδιο πακέτο `slacker`, άρα αντικαθιστούν το ένα το άλλο·
+  εγκαθίσταται ένα. Δεν υπάρχει πακέτο με μόνο το slacker-flatpak.
 - Όνομα `slacker-flatpak`, app-id στο ίδιο στυλ (`nl.slackware.forge.rizitis.*`).
 - Φάκελος `slacker-flatpak/` δίπλα στα `slacker-cli/` και `slacker-gui/`.
 - Υποστηρίζει εγκαταστάσεις user και system.
@@ -269,7 +276,7 @@ slacker-flatpak/
    είναι πια εγκατεστημένες, τέλος στο τρέμουλο του παραθύρου συναλλαγής (δες
    «Αλλαγές στην 0.6»).
 7. Μετά από δοκιμή σε άλλα συστήματα (window managers, άλλο πακέτο flatpak).
-   Ένωση ή κουμπί στο slacker-gui: ακυρώθηκε (2026-11-15), μένει ξεχωριστό.
+   Ένωση ή κουμπί στο slacker-gui: ακυρώθηκε (2026-11-15)· δεν θα ενωθεί ποτέ (2026-12-05).
    Ελέγχθηκε σε window managers και X11 (r-tz) και το πακέτο του lngn.
 8. **Gaming** (2026-12-03): ενότητα 12.
 
@@ -299,7 +306,8 @@ slacker-flatpak/
   --user|--system --enable|--disable ΟΝΟΜΑ`. Η απενεργοποίηση ζητάει
   επιβεβαίωση, η ενεργοποίηση όχι· για το system-wide αποφασίζει το polkit
   μέσω του helper. Προσθήκη και αφαίρεση remote δεν γίνονται από τη σελίδα
-  Remotes (η προσθήκη γίνεται από την όψη Gaming, ενότητα 12).
+  Remotes (γίνονται από την όψη Gaming για Flathub, Flathub Beta, GeForce NOW
+  στο user, ενότητα 12· η σημείωση της σελίδας το λέει από 2026-12-05).
   Remote χωρίς URL (το `ΟΝΟΜΑ-origin` που φτιάχνει το flatpak όταν
   εγκαθιστάς από αρχείο `.flatpak`) δεν έχει διακόπτη, μόνο την ετικέτα «from
   a .flatpak file». Η προειδοποίηση «GPG verification is off» μετράει μόνο
@@ -328,7 +336,8 @@ slacker-flatpak/
 - **Banner**: «N things worth a look» όταν οι έλεγχοι βρήκαν κάτι ή το flatpak
   έγραψε μηνύματα· το Show ανοίγει το Overview.
 - **Open**: `flatpak run --user|--system --branch=BRANCH ID`, με το περιβάλλον
-  του χρήστη (όχι το `LC_ALL=C.UTF-8` των πινάκων), έξοδος σε /dev/null.
+  του χρήστη (όχι το `LC_ALL=C.UTF-8` των πινάκων), έξοδος σε /dev/null. (Από
+  2026-12-05 ελέγχει πρώτα αν τρέχει ήδη· ενότητα 12, τρίτος γύρος.)
 - **Εικονίδια**: φορτώνονται στο μέγεθος που δείχνονται επί την κλίμακα της
   οθόνης, όχι ολόκληρο το 128×128, και κρατιούνται (ως 800, μετά η μνήμη
   αδειάζει). Αφορμή: σημάδια δίπλα σε γράμματα με τους GPU renderers του GTK
@@ -480,7 +489,8 @@ extensions του Flatpak (Compat.i386, GL32), όχι από το σύστημα
 2. **Launchers and tools**: Steam (`com.valvesoftware.Steam`, πακέτο του
    Flathub, όχι της Valve), Heroic, Lutris, Bottles, ProtonPlus, ProtonUp-Qt,
    RetroArch, Prism Launcher, Sober, GeForce NOW (`com.nvidia.geforcenow//master`
-   από το remote GeForceNOW, το runtime του από το Flathub).
+   από το remote GeForceNOW, το runtime του από το Flathub). (Από 2026-12-05 και
+   Protontricks, Flatseal· τρίτος γύρος.)
    - Όνομα και εικονίδιο από τον κατάλογο αν υπάρχει.
    - Εγκατεστημένο: ετικέτα ανά εγκατάσταση και **Open**.
    - Αλλιώς, με το remote ενεργό στο user: **Install…** → το ίδιο παράθυρο
@@ -495,12 +505,14 @@ extensions του Flatpak (Compat.i386, GL32), όχι από το σύστημα
      παράθυρο συναλλαγής. Χωρίς NVIDIA: «AMD και Intel έχουν Mesa από το runtime».
    - Vulkan layers MangoHud και gamescope, για κάθε branch του
      `org.freedesktop.Platform` στο user. Αν δεν υπάρχει Platform ακόμα, το λέει.
-     (Άλλαξε στον δεύτερο γύρο: μόνο τα branches των εγκατεστημένων launchers.)
+     (Άλλαξε στον δεύτερο γύρο: μόνο τα branches των εγκατεστημένων launchers·
+     στον τρίτο: και vkBasalt, με το όνομα του launcher σε κάθε γραμμή.)
 4. **Your system** (μόνο ανάγνωση, εντολές μόνο ως κείμενο):
    - `/dev/uinput`: εγγράψιμο από τον χρήστη (`access(W_OK)`), μη εγγράψιμο
      (σύνδεσμος στο ValveSoftware/steam-devices) ή απών (`modprobe uinput` ως root).
    - `vm.max_map_count`: κάτω από 1048576 δείχνει `sysctl -w` και αρχείο στο
      `/etc/sysctl.d/` (το rc.S του -current τρέχει `sysctl -e --system`).
+   - (Τρίτος γύρος) Valve's controller rules (steam-devices) και `/dev/ntsync`.
 
 Κάτω από τη σελίδα, οι εντολές που οδηγούν τα κουμπιά, όπως στις άλλες σελίδες.
 
@@ -554,7 +566,8 @@ extensions του Flatpak (Compat.i386, GL32), όχι από το σύστημα
 - Έλεγχος που ζητήθηκε ενώ τρέχει άλλος τρέχει ξανά μόλις τελειώσει.
 - Χωρίς δίκτυο το παράθυρο ανοίγει κανονικά· τα λάθη των remotes φαίνονται στο
   Updates («Messages from flatpak»), το banner δεν τα μετράει.
-- Το Add/Enable/Remove remote και το Refresh **δεν** ξαναελέγχουν μόνα τους.
+- ~~Το Add/Enable/Remove remote και το Refresh **δεν** ξαναελέγχουν μόνα τους.~~
+  (άλλαξε 2026-12-05: ξαναελέγχουν· τρίτος γύρος.)
 
 Επίσης 2026-12-03: στο παράθυρο εγκατάστασης (κοινό με το Explore), κάτω από
 τις επιλογές user/system-wide, η γραμμή «Your user's Flatpak is the usual
@@ -576,14 +589,14 @@ its remotes must be set up there.» (απόφαση r-tz).
   Explore, Installed, Updates, Gaming είναι ίδια με πριν (εκτός από τον αριθμό
   του Updates, που άλλαξε από τον αυτόματο έλεγχο).
 - Ελέγχθηκε στο 120% και 150%: όλες οι όψεις, Overview, σελίδα εφαρμογής,
-  παράθυρο συναλλαγής. Όριο: οι κάρτες του Explore και τα εικονίδια έχουν
-  σταθερό μέγεθος, οπότε τα μεγάλα ονόματα κόβονται νωρίτερα· οι γραμμές με
-  εντολές (monospace) σπάνε σε περισσότερες γραμμές.
+  παράθυρο συναλλαγής. Όριο: ~~οι κάρτες του Explore και τα εικονίδια έχουν
+  σταθερό μέγεθος, οπότε τα μεγάλα ονόματα κόβονται νωρίτερα~~ (άλλαξε
+  2026-12-05: ακολουθούν το zoom)· οι γραμμές με εντολές (monospace) σπάνε σε
+  περισσότερες γραμμές.
 
-**Γνωστό όριο (προϋπήρχε):** αν το runtime υπάρχει σε δύο remotes του user, το
+~~**Γνωστό όριο (προϋπήρχε):** αν το runtime υπάρχει σε δύο remotes του user, το
 flatpak ρωτάει «Which do you want to install (0 to abort)? [0-2]», που το
-παράθυρο συναλλαγής δεν απαντά (μόνο Stop). Το είδαμε στη δοκιμή με δύο remotes
-στο ίδιο repo.
+παράθυρο συναλλαγής δεν απαντά (μόνο Stop).~~ Λύθηκε 2026-12-05 (τρίτος γύρος).
 
 ### Τρίτος γύρος (2026-12-05)
 
@@ -649,7 +662,8 @@ flatpak ρωτάει «Which do you want to install (0 to abort)? [0-2]», πο�
     (`gaming::valve_controller_rules`) ψάχνει αρχείο `*steam-input*` ή με
     `"28de"` (όχι σε σχόλιο) στα `/etc/udev/rules.d`, `/lib/udev/rules.d`,
     `/usr/lib/udev/rules.d`. Με test.
-  - Εκκρεμεί: δοκιμή με χειριστήριο PS4 (ο r-tz θα βρει ένα).
+  - Εκκρεμεί: δοκιμή με χειριστήριο PS4 (ο r-tz θα βρει ένα). Ελέγχει μόνο
+    τις οδηγίες του wiki, όχι κώδικα· δεν κρατά το release.
 - **Open** (απόφαση r-tz: «ο χρήστης πρέπει να βλέπει»). Αφορμή: η πρώτη
   εκκίνηση του Steam κατεβάζει ~424 MB χωρίς παράθυρο· ο r-tz πάτησε Open
   πολλές φορές και έτρεχαν πέντε Steam (`flatpak ps`).
@@ -675,3 +689,39 @@ flatpak ρωτάει «Which do you want to install (0 to abort)? [0-2]», πο�
   ProtonDB, anti-cheat, Proton-GE από ProtonPlus/ProtonUp-Qt, παραπομπή στο ntsync.
   Ελέγχθηκε επίσης στο σύστημα του r-tz: χειριστήριο Xbox One αναγνωρίζεται
   στο Steam χωρίς τα steam-devices.
+- **Open, δεύτερη εκδοχή** (απόφαση r-tz, επιλογή β). Ο διάλογος «already
+  running» εμπόδιζε να φέρει κανείς μπροστά ένα Steam κλεισμένο στο tray
+  (το `flatpak run` σε Steam που τρέχει δείχνει το παράθυρό του· στο σύστημα
+  του r-tz δύο instances, και τα δύο `Background`). Τώρα ο διάλογος έχει
+  «Leave it» (προεπιλογή) και «Show it», που τρέχει `flatpak run` ξανά, με
+  toast «Asked … again». Ελέγχθηκε στο sandbox (wrapper): Open, Open →
+  διάλογος, Show it → δεύτερο run.
+- **Εκκρεμότητες που έκλεισαν** (απόφαση r-tz: «και στις υπόλοιπες»):
+  - **Updates, remote που δεν απάντησε:** `Checked` κρατά `failed` και
+    `answered` ανά εγκατάσταση. Γραμμή «Could not ask: ΟΝΟΜΑ» με ετικέτα «not
+    checked»· το «No updates found» γίνεται «… from the remotes that answered»,
+    και δεν γράφεται καθόλου όταν κανένα remote της εγκατάστασης δεν απάντησε.
+  - **Έλεγχος ενημερώσεων και μετά από** Refresh, διακόπτη remote (σελίδα
+    Remotes) και Add/Enable της όψης Gaming (`run_steps`). Το Remove ήταν ήδη
+    μέσα (`start`). Ελέγχθηκε στο sandbox (wrapper): Refresh → 3 νέα
+    `remote-ls --updates`.
+  - **Κάρτες Explore και zoom:** πλάτος, ύψος και εικονίδιο κάρτας επί
+    `zoom::percent()/100`, στο bind· μια αλλαγή zoom ξαναγεμίζει το πλέγμα
+    (`refilter`). Στο 100% pixel προς pixel ίδιο με πριν· στο 150% οι κάρτες
+    μεγαλώνουν και χωράνε τα ονόματα.
+  - **Αριθμημένη ερώτηση `[0-N]`:** `Prompt::Number` (`prompt_in`, με test από
+    πραγματική έξοδο 1.14): λίστα «   N) όνομα» πάνω από «… (0 to abort)?
+    [0-N]: ». Αν η λίστα δεν ταιριάζει ακριβώς με το N, μένει `Other` (μόνο
+    Stop). Κουμπί για κάθε επιλογή και «None» (0)· το Stop πριν από yes
+    απαντά 0. Ελέγχθηκε στο sandbox (δύο remotes στο ίδιο repo): επιλογή →
+    ο πίνακας και το `[Y/n]`· None → «Cancelled», τίποτα δεν εγκαταστάθηκε.
+- **Ελέγχθηκε στο σύστημα του r-tz** (build από τα τελευταία αρχεία): Open
+  (Starting, already running, Show it από το tray· στο δεύτερο Open αμέσως
+  μετά την εκκίνηση το Show it δεν φέρνει παράθυρο γιατί το Steam ακόμα
+  ξεκινά, όπως λέει ο διάλογος), Your system (rules «missing», ntsync), γραμμές
+  layers, Updates και Refresh, zoom στο 150% και 70%, διακόπτης remote, Add και
+  Remove Flathub Beta με τον έλεγχο ενημερώσεων να ακολουθεί. Η σημείωση της
+  σελίδας Remotes λέει πια ότι Flathub, Flathub Beta και GeForce NOW
+  προστίθενται και αφαιρούνται από το Gaming.
+- **Release:** κατά τον r-tz έτοιμο. Το NEWS του slacker-flatpak ξαναγράφτηκε
+  και στοιχήθηκε (5 Δεκ).

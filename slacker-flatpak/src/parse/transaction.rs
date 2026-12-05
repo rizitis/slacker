@@ -5,9 +5,53 @@
 pub enum Prompt {
     /// "... [Y/n]: " (Enter means yes) or "... [y/n]: " (no default).
     YesNo { question: String, default_yes: bool },
-    /// Any other "...]: " or "...?: " line: a number choice or something new.
+    /// "Which do you want to install (0 to abort)? [0-N]: ", after a list of
+    /// "   1) name" lines: one number, 0 aborts.
+    Number { question: String, choices: Vec<(u32, String)> },
+    /// Any other "...]: " or "...?: " line: something new.
     /// The window cannot answer it; the user can only stop.
     Other(String),
+}
+
+/// The question flatpak is waiting on, if any: the last line of `text` (the
+/// cleaned output so far), with the numbered list above it for a number
+/// question.
+pub fn prompt_in(text: &str) -> Option<Prompt> {
+    let partial = text.rsplit('\n').next().unwrap_or("");
+    if let Some(n) = number_question(partial) {
+        let mut choices: Vec<(u32, String)> = Vec::new();
+        // The list is the last run of "  N) name" lines above the question.
+        for line in text.lines().rev().skip(1) {
+            let t = line.trim();
+            if t.is_empty() && choices.is_empty() {
+                continue;
+            }
+            match t.split_once(") ") {
+                Some((num, name)) if num.parse::<u32>().is_ok() && !name.trim().is_empty() => {
+                    choices.push((num.parse().unwrap_or(0), name.trim().to_string()));
+                }
+                _ => break,
+            }
+        }
+        choices.reverse();
+        let whole = choices.len() as u32 == n && choices.iter().enumerate().all(|(i, (k, _))| *k == i as u32 + 1);
+        if whole {
+            return Some(Prompt::Number { question: partial.trim().to_string(), choices });
+        }
+        return Some(Prompt::Other(partial.trim().to_string()));
+    }
+    prompt(partial)
+}
+
+/// N in a "... (0 to abort)? [0-N]: " line.
+fn number_question(partial: &str) -> Option<u32> {
+    let p = partial.trim_start_matches('\r');
+    let rest = p.strip_suffix("]: ")?;
+    let (q, range) = rest.rsplit_once(" [0-")?;
+    if !q.ends_with("(0 to abort)?") {
+        return None;
+    }
+    range.parse::<u32>().ok().filter(|n| *n >= 1)
 }
 
 /// The question in `partial`, the text after the last newline, if flatpak is
@@ -153,6 +197,18 @@ mod tests {
         );
         assert!(matches!(prompt("Which do you want to use (0 to abort)? [0-2]: "), Some(Prompt::Other(_))));
         assert_eq!(prompt("Updating\u{2026}  40%"), None);
+        // Real flatpak 1.14 output with two remotes on one repository.
+        let two = "Looking for matches\u{2026}\nRequired runtime for org.test.Hello/x86_64/stable (runtime/org.test.Platform/x86_64/1) found in remotes:\n\n   1) fptest\n   2) fptest2\n\nWhich do you want to install (0 to abort)? [0-2]: ";
+        assert_eq!(
+            prompt_in(two),
+            Some(Prompt::Number {
+                question: "Which do you want to install (0 to abort)? [0-2]:".into(),
+                choices: vec![(1, "fptest".into()), (2, "fptest2".into())],
+            })
+        );
+        // A list that does not match the range is not answered.
+        assert!(matches!(prompt_in("   1) a\n\nWhich do you want to use (0 to abort)? [0-2]: "), Some(Prompt::Other(_))));
+        assert_eq!(prompt_in("x\nProceed? [Y/n]: "), prompt("Proceed? [Y/n]: "));
         assert_eq!(prompt(""), None);
     }
 

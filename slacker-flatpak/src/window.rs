@@ -136,6 +136,10 @@ struct Checked {
     found: Vec<(Inst, Update)>,
     notes: Vec<(String, String)>,
     ran: Vec<String>,
+    /// Remotes that could not be asked; their updates are not in `found`.
+    failed: Vec<(Inst, String)>,
+    /// Installations with at least one remote that answered.
+    answered: Vec<Inst>,
 }
 
 /// An application or runtime as its page shows it.
@@ -155,6 +159,9 @@ struct Target {
 
 /// Icon sizes, in logical pixels.
 const TILE_ICON: i32 = 64;
+/// An Explore tile at 100%.
+const TILE_WIDTH: i32 = 170;
+const TILE_HEIGHT: i32 = 160;
 const ROW_ICON: i32 = 40;
 const PAGE_ICON: i32 = 128;
 
@@ -329,6 +336,8 @@ pub fn build(app: &adw::Application) {
         let announce = {
             let ui2 = ui.clone();
             move |percent: i32| {
+                // The tiles take their size when they are filled in.
+                refilter(&ui2);
                 toast(
                     &ui2,
                     &match percent {
@@ -343,7 +352,11 @@ pub fn build(app: &adw::Application) {
     }
     {
         let ui2 = ui.clone();
-        ui.refresh.connect_clicked(move |_| refresh(&ui2));
+        // Refresh reads everything again and checks for updates again.
+        ui.refresh.connect_clicked(move |_| {
+            ui2.want_check.set(true);
+            refresh(&ui2);
+        });
     }
     {
         let ui2 = ui.clone();
@@ -664,8 +677,8 @@ fn tile_grid(ui: &Rc<Ui>) -> gtk::GridView {
         let b = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
-            .width_request(170)
-            .height_request(160)
+            .width_request(TILE_WIDTH)
+            .height_request(TILE_HEIGHT)
             .margin_top(4)
             .margin_bottom(4)
             .margin_start(4)
@@ -707,8 +720,12 @@ fn tile_grid(ui: &Rc<Ui>) -> gtk::GridView {
             let [img, name_row, summary, badge] = kids.as_slice() else { return };
             let (Some(name), Some(check)) = (name_row.first_child(), name_row.last_child()) else { return };
             check.set_visible(e.app.verified.is_some());
+            // Tiles and their icons follow the text size (zoom); at 100%
+            // they are as before.
+            let scale = |n: i32| n * zoom::percent() / 100;
+            b.set_size_request(scale(TILE_WIDTH), scale(TILE_HEIGHT));
             if let Some(img) = img.downcast_ref::<gtk::Image>() {
-                set_icon(&ui, img, e.icon.as_deref(), TILE_ICON);
+                set_icon(&ui, img, e.icon.as_deref(), scale(TILE_ICON));
             }
             if let Some(l) = name.downcast_ref::<gtk::Label>() {
                 l.set_label(if e.app.name.is_empty() { &e.app.id } else { &e.app.name });
@@ -1113,9 +1130,10 @@ fn heading(system_installs: &[String], inst: Inst) -> String {
 /// reading its tables). It runs on its own; its output is not kept.
 ///
 /// An application that is already running (started from here, or listed by
-/// `flatpak ps`) is not started again: a dialog says so, since a window can
-/// take long to show (the first start of Steam downloads its own update) and
-/// pressing Open again only started more copies.
+/// `flatpak ps`) is not started again at once: a dialog says so, since a
+/// window can take long to show (the first start of Steam downloads its own
+/// update) and pressing Open again only started more copies. Its Show it
+/// button runs `flatpak run` anyway.
 fn launch(ui: &Rc<Ui>, inst: Inst, id: &str, branch: &str, title: &str) {
     let Some(fp) = ui.data.borrow().flatpak.clone() else { return };
     let argv = match commands::run_app(inst, id, branch) {
@@ -1133,59 +1151,77 @@ fn launch(ui: &Rc<Ui>, inst: Inst, id: &str, branch: &str, title: &str) {
             already = out.ok && out.stdout.lines().any(|l| l.trim() == id);
         }
         if already {
-            already_running(&ui, &id, &title);
-            return;
+            already_running(&ui, fp, argv, id, title);
+        } else {
+            run_now(&ui, &fp, &argv, &id, &title, true);
         }
-        let launcher =
-            gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE);
-        let mut full: Vec<&OsStr> = vec![fp.as_os_str()];
-        full.extend(argv.iter().map(OsStr::new));
-        match launcher.spawn(&full) {
-            Ok(p) => {
-                ui.running.borrow_mut().insert(id.clone());
+    });
+}
+
+/// Runs `flatpak run`. `first` says it was not running: then the message
+/// about a slow first window, and the copy is remembered until it ends.
+fn run_now(ui: &Rc<Ui>, fp: &std::path::Path, argv: &[String], id: &str, title: &str, first: bool) {
+    let launcher =
+        gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE);
+    let mut full: Vec<&OsStr> = vec![fp.as_os_str()];
+    full.extend(argv.iter().map(OsStr::new));
+    match launcher.spawn(&full) {
+        Ok(p) => {
+            let text = if first {
+                ui.running.borrow_mut().insert(id.to_string());
                 let slow = if id == "com.valvesoftware.Steam" {
                     " The first time, Steam downloads its own update (some 400 MB) before its window shows."
                 } else {
                     " Its window can take a while to show."
                 };
-                ui.toasts.add_toast(
-                    adw::Toast::builder()
-                        .title(glib::markup_escape_text(&format!("Starting {title}.{slow}")))
-                        .timeout(8)
-                        .build(),
-                );
-                let (ui2, p2) = (ui.clone(), p.clone());
-                // Reaps the process when it ends, and says so if it ended with an
-                // error (flatpak run passes on the application's exit status).
-                p.wait_async(None::<&gio::Cancellable>, move |r| {
+                format!("Starting {title}.{slow}")
+            } else {
+                format!("Asked {title} again; a running application usually shows its window.")
+            };
+            ui.toasts.add_toast(adw::Toast::builder().title(glib::markup_escape_text(&text)).timeout(8).build());
+            let (ui2, p2, id, title) = (ui.clone(), p.clone(), id.to_string(), title.to_string());
+            // Reaps the process when it ends, and says so if it ended with an
+            // error (flatpak run passes on the application's exit status).
+            p.wait_async(None::<&gio::Cancellable>, move |r| {
+                if first {
                     ui2.running.borrow_mut().remove(&id);
-                    if r.is_ok() && p2.has_exited() && p2.exit_status() != 0 {
-                        toast_error(&ui2, &format!("{title} ended with exit status {}", p2.exit_status()));
-                    }
-                });
-            }
-            Err(e) => toast_error(&ui, &format!("could not run flatpak: {e}")),
+                }
+                if r.is_ok() && p2.has_exited() && p2.exit_status() != 0 {
+                    toast_error(&ui2, &format!("{title} ended with exit status {}", p2.exit_status()));
+                }
+            });
         }
-    });
+        Err(e) => toast_error(ui, &format!("could not run flatpak: {e}")),
+    }
 }
 
-/// Open on an application that is already running.
-fn already_running(ui: &Rc<Ui>, id: &str, title: &str) {
+/// Open on an application that is already running. Show it runs
+/// `flatpak run` once more: a running Steam, for one, then shows its window
+/// (from the tray) instead of starting again.
+fn already_running(ui: &Rc<Ui>, fp: PathBuf, argv: Vec<String>, id: String, title: String) {
     let steam = if id == "com.valvesoftware.Steam" {
-        " The first time, Steam downloads its own update (some 400 MB) before its window shows."
+        " The first time, Steam downloads its own update (some 400 MB) before its window shows. A Steam that was \
+         closed to the tray shows its window again with Show it."
     } else {
         ""
     };
     let dialog = adw::AlertDialog::new(
         Some(&format!("{title} is already running")),
         Some(&format!(
-            "It was not started again. If no window shows yet, it is still starting.{steam}\n\n\
-             What is running: flatpak ps\nTo stop every copy of it: flatpak kill {id}"
+            "If no window shows yet, it may still be starting.{steam}\n\n\
+             Show it runs: {}\nWhat is running: flatpak ps\nTo stop every copy of it: flatpak kill {id}",
+            commands::display(&argv)
         )),
     );
-    dialog.add_responses(&[("ok", "OK")]);
+    dialog.add_responses(&[("ok", "Leave it"), ("show", "Show it")]);
     dialog.set_default_response(Some("ok"));
     dialog.set_close_response("ok");
+    let ui2 = ui.clone();
+    dialog.connect_response(None, move |_, resp| {
+        if resp == "show" {
+            run_now(&ui2, &fp, &argv, &id, &title, false);
+        }
+    });
     dialog.present(Some(&ui.window));
 }
 
@@ -1616,10 +1652,21 @@ fn render_updates(ui: &Rc<Ui>) {
     for inst in [Inst::User, Inst::System] {
         let mine: Vec<&Update> = c.found.iter().filter(|(i, _)| *i == inst).map(|(_, u)| u).collect();
         let g = group(&format!("Flatpak, {}", heading(&d.installations, inst)), None);
-        if mine.is_empty() {
+        let failed: Vec<&str> = c.failed.iter().filter(|(i, _)| *i == inst).map(|(_, n)| n.as_str()).collect();
+        if !failed.is_empty() {
+            let r = row(
+                &format!("Could not ask: {}", failed.join(", ")),
+                "Their updates are not known; the rest are. The reason is under Messages from flatpak.",
+            );
+            r.add_suffix(&tag("not checked", true));
+            g.add(&r);
+        }
+        if mine.is_empty() && !failed.is_empty() && !c.answered.contains(&inst) {
+            // Nothing answered: "no updates" would not be true.
+        } else if mine.is_empty() {
             // remote-ls --updates lists updates only, not removals.
             g.add(&row(
-                "No updates found",
+                if failed.is_empty() { "No updates found" } else { "No updates found from the remotes that answered" },
                 "flatpak update may still remove end-of-life runtimes; it lists them and asks first.",
             ));
         }
@@ -1680,6 +1727,7 @@ fn check_updates(ui: &Rc<Ui>) {
                     Ok(a) => a,
                     Err(e) => {
                         c.notes.push((r.name.clone(), e));
+                        c.failed.push((inst, r.name.clone()));
                         continue;
                     }
                 };
@@ -1693,6 +1741,9 @@ fn check_updates(ui: &Rc<Ui>) {
                 }
                 if out.ok {
                     c.found.extend(parse::updates::parse(&out.stdout).into_iter().map(|u| (inst, u)));
+                    c.answered.push(inst);
+                } else {
+                    c.failed.push((inst, r.name.clone()));
                 }
             }
         }
@@ -2066,7 +2117,8 @@ fn fill_remotes(ui: &Rc<Ui>, page: &gtk::Box) {
     if !d.remotes.is_empty() {
         page.append(&note(
             "A disabled remote stays set up, with its key, but flatpak does not use it: nothing is installed, \
-             updated or found from it until it is enabled again. Adding and removing remotes is done from a terminal.",
+             updated or found from it until it is enabled again. Adding and removing remotes is done from a terminal, \
+             except Flathub, Flathub Beta and GeForce NOW for your user, on the Gaming view.",
         ));
     }
     page.append(&commands_footer(&[commands::display(&commands::remotes())]));
@@ -2183,6 +2235,7 @@ fn run_remote_modify(ui: &Rc<Ui>, page: &gtk::Box, sw: &gtk::Switch, argv: Vec<S
             ui.data.borrow_mut().remotes = parse::remotes::parse(&list.stdout);
         }
         fill_remotes(&ui, &page);
+        ui.want_check.set(true);
         refresh(&ui);
     });
 }
@@ -2822,6 +2875,7 @@ fn run_steps(ui: &Rc<Ui>, b: &gtk::Button, steps: Vec<Vec<String>>, done: Option
                 toast(&ui, &t);
             }
         }
+        ui.want_check.set(true);
         refresh(&ui);
     });
 }
