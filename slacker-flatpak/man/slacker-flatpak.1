@@ -79,7 +79,8 @@ Flathub Beta and GeForce NOW for your user; game launchers and tools; the NVIDIA
 GL extensions for the running driver; the MangoHud, gamescope and vkBasalt
 Vulkan layers, each row naming the launchers it is for (GeForce NOW streams its
 games, so it gets none); read\-only checks of
-.I /dev/uinput
+.IR /dev/uinput ,
+.I /dev/ntsync
 and
 .BR vm.max_map_count .
 .TP
@@ -170,6 +171,27 @@ containing the line
 .BR "\&.\& /etc/profile.d/flatpak.sh" ,
 then log out and in again. For every user and desktop, and what it changes, see
 the wiki page below.
+.SS NT synchronization for Wine and Proton
+Wine and Proton can use the kernel's NT synchronization through
+.IR /dev/ntsync ;
+the Steam Flatpak sees it without any permission of its own. Slackware's kernel
+has it as a module
+.RB ( CONFIG_NTSYNC=m )
+that is not loaded by itself. The Gaming view says whether it is there. To load
+it until the next reboot, as root:
+.PP
+.RS
+.B modprobe ntsync
+.RE
+.PP
+To load it at every boot, as root:
+.PP
+.RS
+.B echo ntsync > /etc/modules\-load.d/ntsync.conf
+.RE
+.PP
+Either is a change to the system, not to Flatpak; slacker\-flatpak only shows
+the commands.
 .SH SEE ALSO
 .BR flatpak (1),
 .BR slacker (8)

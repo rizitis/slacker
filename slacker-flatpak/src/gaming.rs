@@ -342,29 +342,37 @@ pub fn nvidia_extensions(version: &str) -> Option<(String, String)> {
     Some((format!("{PLATFORM}.GL.{s}"), format!("{PLATFORM}.GL32.{s}")))
 }
 
-/// What /dev/uinput is like for this user. Steam Input makes its virtual
-/// controllers there.
+/// What a device node is like for this user: /dev/uinput (Steam Input makes
+/// its virtual controllers there) or /dev/ntsync (Wine and Proton use it).
 #[derive(Debug, PartialEq, Eq)]
-pub enum Uinput {
+pub enum DevNode {
     Missing,
     NotWritable,
     Writable,
 }
 
-pub fn uinput() -> Uinput {
-    uinput_at(Path::new("/dev/uinput"))
+pub fn uinput() -> DevNode {
+    dev_node_at(Path::new("/dev/uinput"))
 }
 
-fn uinput_at(p: &Path) -> Uinput {
+/// NT synchronization in the kernel (CONFIG_NTSYNC, Linux 6.14 and later).
+/// Wine and Proton use it when the device is there; the Steam Flatpak sees it
+/// without any permission of its own. On Slackware it is a module that is not
+/// loaded by itself.
+pub fn ntsync() -> DevNode {
+    dev_node_at(Path::new("/dev/ntsync"))
+}
+
+fn dev_node_at(p: &Path) -> DevNode {
     if !p.exists() {
-        return Uinput::Missing;
+        return DevNode::Missing;
     }
-    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) else { return Uinput::NotWritable };
+    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) else { return DevNode::NotWritable };
     // access(2) only looks; nothing is opened.
     if unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0 {
-        Uinput::Writable
+        DevNode::Writable
     } else {
-        Uinput::NotWritable
+        DevNode::NotWritable
     }
 }
 
@@ -469,13 +477,13 @@ mod tests {
     }
 
     #[test]
-    fn uinput_states() {
-        assert_eq!(uinput_at(Path::new("/nonexistent/uinput")), Uinput::Missing);
+    fn dev_node_states() {
+        assert_eq!(dev_node_at(Path::new("/nonexistent/uinput")), DevNode::Missing);
         let dir = std::env::temp_dir().join(format!("sf-uinput-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("uinput");
         std::fs::write(&f, b"").unwrap();
-        assert_eq!(uinput_at(&f), Uinput::Writable);
+        assert_eq!(dev_node_at(&f), DevNode::Writable);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

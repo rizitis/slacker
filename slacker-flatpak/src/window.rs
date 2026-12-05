@@ -2487,13 +2487,13 @@ fn render_gaming(ui: &Rc<Ui>) {
     let g = group("4. Your system", Some("Only read. Commands that change the system are shown, not run."));
     let uinput = gaming::uinput();
     let (title, what, warn) = match uinput {
-        gaming::Uinput::Writable => ("/dev/uinput: you can write to it", "Steam Input can make its virtual controllers.", false),
-        gaming::Uinput::NotWritable => (
+        gaming::DevNode::Writable => ("/dev/uinput: you can write to it", "Steam Input can make its virtual controllers.", false),
+        gaming::DevNode::NotWritable => (
             "/dev/uinput: you cannot write to it",
             "Steam Input cannot make virtual controllers. Valve's udev rules (steam-devices) give the logged-in user access to it.",
             true,
         ),
-        gaming::Uinput::Missing => (
+        gaming::DevNode::Missing => (
             "/dev/uinput is missing",
             "The uinput kernel module is not loaded. As root: modprobe uinput",
             true,
@@ -2503,7 +2503,7 @@ fn render_gaming(ui: &Rc<Ui>) {
     ar.set_subtitle_selectable(warn);
     ar.add_suffix(&tag("for controllers", false));
     ar.add_suffix(&tag(if warn { "check" } else { "ok" }, warn));
-    if uinput == gaming::Uinput::NotWritable {
+    if uinput == gaming::DevNode::NotWritable {
         ar.add_suffix(
             &gtk::LinkButton::builder()
                 .label("steam-devices")
@@ -2512,6 +2512,37 @@ fn render_gaming(ui: &Rc<Ui>) {
                 .build(),
         );
     }
+    g.add(&ar);
+    let ntsync = gaming::ntsync();
+    let (title, what, warn) = match ntsync {
+        gaming::DevNode::Writable => (
+            "/dev/ntsync: you can use it",
+            "Wine and Proton use the kernel's NT synchronization; the Steam Flatpak sees it as it is.",
+            false,
+        ),
+        gaming::DevNode::NotWritable => (
+            "/dev/ntsync: you cannot use it",
+            "The device is there but your user cannot open it. Newer kernels make it usable by everyone; \
+             here a udev rule on the system would have to.",
+            true,
+        ),
+        gaming::DevNode::Missing => (
+            "/dev/ntsync is missing",
+            "Wine and Proton can use the kernel's NT synchronization; Slackware has it as a module that is not \
+             loaded by itself. As root: modprobe ntsync (until reboot). To keep it, put the line ntsync in a \
+             file in /etc/modules-load.d/, e.g. echo ntsync > /etc/modules-load.d/ntsync.conf",
+            true,
+        ),
+    };
+    let ar = row(title, what);
+    ar.set_subtitle_selectable(warn);
+    ar.add_suffix(&tag("optional", false));
+    let state = match ntsync {
+        gaming::DevNode::Writable => "ok",
+        gaming::DevNode::NotWritable => "check",
+        gaming::DevNode::Missing => "not loaded",
+    };
+    ar.add_suffix(&tag(state, warn));
     g.add(&ar);
     if let Some(n) = gaming::max_map_count() {
         let low = n < gaming::MAP_COUNT_WANT;
