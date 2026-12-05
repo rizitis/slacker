@@ -182,11 +182,15 @@ the wiki page below.
 .SS Game controllers
 On Slackware, elogind gives the logged\-in user
 .I /dev/uinput
-and joystick devices, so Xbox controllers work as they are. PlayStation and
-Switch controllers also need their
+and joystick devices, so Xbox controllers work as they are. For PlayStation
+and Switch controllers, a user in the
+.B input
+group (see
+.BR id (1))
+also gets gyro and touchpad through the kernel driver. Other users need
+Valve's steam\-devices udev rules, which give Steam Input their
 .I /dev/hidraw*
-device for Steam Input (gyro, touchpad), which stays root's without Valve's
-steam\-devices udev rules. To install them, as root: put
+device, root's without them. To install them, as root: put
 .I 60\-steam\-input.rules
 from the steam\-devices repository in
 .IR /etc/udev/rules.d/ ,

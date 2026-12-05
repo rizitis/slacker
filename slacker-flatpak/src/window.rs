@@ -2623,10 +2623,11 @@ fn render_gaming(ui: &Rc<Ui>) {
     let ar = row(
         if valve { "Valve's controller rules (steam-devices): installed" } else { "Valve's controller rules (steam-devices) are not installed" },
         if valve {
-            "Steam Input can use PlayStation and Switch controllers fully."
+            "Steam Input can reach the hidraw device of PlayStation and Switch controllers."
         } else {
-            "Xbox controllers and plain gamepads work without them. PlayStation and Switch controllers then work \
-             only as plain gamepads: Steam Input cannot reach their hidraw device (gyro, touchpad, lights). \
+            "Xbox controllers and plain gamepads work without them. PlayStation and Switch controllers: a user \
+             in the input group (check with id) gets gyro and touchpad through the kernel driver; other users \
+             get only a plain gamepad, and Steam Input cannot reach the hidraw device. \
              As root: put 60-steam-input.rules from steam-devices in /etc/udev/rules.d/, run \
              udevadm control --reload-rules && udevadm trigger, and plug the controller in again."
         },

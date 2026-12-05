@@ -132,9 +132,10 @@ runs the slacker binary, reads what slacker prints, and lays it out.
    has it as a module that is not loaded by itself. As root, `modprobe ntsync`
    loads it until reboot, and `echo ntsync > /etc/modules-load.d/ntsync.conf`
    loads it at every boot.
-   Xbox controllers work as they are; PlayStation and Switch controllers need
-   Valve's [steam-devices](https://github.com/ValveSoftware/steam-devices)
-   udev rules for Steam Input (see the wiki).
+   Xbox controllers work as they are. PlayStation and Switch controllers get
+   gyro and touchpad as they are for a user in the `input` group; other users
+   need Valve's [steam-devices](https://github.com/ValveSoftware/steam-devices)
+   udev rules for them (see the wiki).
    
    ![slacker-flatpak](./slacker-flatpak/gaming.png)
    
