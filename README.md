@@ -124,9 +124,17 @@ runs the slacker binary, reads what slacker prints, and lays it out.
    Heroic, Lutris, Bottles, ProtonPlus, Protontricks, Flatseal, RetroArch and
    more, check the NVIDIA GL extensions and the MangoHud, gamescope and vkBasalt
    Vulkan layers, and see what your
-   system still needs (`/dev/uinput`, `vm.max_map_count`).
+   system still needs (`/dev/uinput`, Valve's controller rules, `/dev/ntsync`,
+   `vm.max_map_count`).
    The launchers bring their 32-bit libraries as Flatpak runtime extensions, not
    from Slackware.
+   Wine and Proton run better with the kernel's NT synchronization; Slackware
+   has it as a module that is not loaded by itself. As root, `modprobe ntsync`
+   loads it until reboot, and `echo ntsync > /etc/modules-load.d/ntsync.conf`
+   loads it at every boot.
+   Xbox controllers work as they are; PlayStation and Switch controllers need
+   Valve's [steam-devices](https://github.com/ValveSoftware/steam-devices)
+   udev rules for Steam Input (see the wiki).
    
    ![slacker-flatpak](./slacker-flatpak/gaming.png)
    

@@ -13,7 +13,7 @@
 //! Changes (install, update, uninstall) run in txn.rs.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -125,6 +125,9 @@ struct Ui {
     check_again: Cell<bool>,
     /// Icons already scaled to the size they are shown at.
     icons: RefCell<HashMap<(PathBuf, i32), gdk::Texture>>,
+    /// Applications started with Open whose `flatpak run` has not ended, so
+    /// a second Open says so instead of starting another copy.
+    running: RefCell<HashSet<String>>,
 }
 
 /// What one check for updates found.
@@ -263,6 +266,7 @@ pub fn build(app: &adw::Application) {
         want_check: Cell::new(true),
         check_again: Cell::new(false),
         icons: RefCell::default(),
+        running: RefCell::default(),
     });
     let grid = tile_grid(&ui);
     // No panel behind the tiles: they sit on the window like the rest.
@@ -1107,6 +1111,11 @@ fn heading(system_installs: &[String], inst: Inst) -> String {
 /// Starts an installed application with `flatpak run`, as the user, with the
 /// user's own environment (not the one slacker-flatpak gives flatpak for
 /// reading its tables). It runs on its own; its output is not kept.
+///
+/// An application that is already running (started from here, or listed by
+/// `flatpak ps`) is not started again: a dialog says so, since a window can
+/// take long to show (the first start of Steam downloads its own update) and
+/// pressing Open again only started more copies.
 fn launch(ui: &Rc<Ui>, inst: Inst, id: &str, branch: &str, title: &str) {
     let Some(fp) = ui.data.borrow().flatpak.clone() else { return };
     let argv = match commands::run_app(inst, id, branch) {
@@ -1116,24 +1125,68 @@ fn launch(ui: &Rc<Ui>, inst: Inst, id: &str, branch: &str, title: &str) {
             return;
         }
     };
-    let launcher =
-        gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE);
-    let mut full: Vec<&OsStr> = vec![fp.as_os_str()];
-    full.extend(argv.iter().map(OsStr::new));
-    match launcher.spawn(&full) {
-        Ok(p) => {
-            toast(ui, &format!("Opening {title}\u{2026}"));
-            let (ui2, p2, title) = (ui.clone(), p.clone(), title.to_string());
-            // Reaps the process when it ends, and says so if it ended with an
-            // error (flatpak run passes on the application's exit status).
-            p.wait_async(None::<&gio::Cancellable>, move |r| {
-                if r.is_ok() && p2.has_exited() && p2.exit_status() != 0 {
-                    toast_error(&ui2, &format!("{title} ended with exit status {}", p2.exit_status()));
-                }
-            });
+    let (ui, id, title) = (ui.clone(), id.to_string(), title.to_string());
+    glib::spawn_future_local(async move {
+        let mut already = ui.running.borrow().contains(&id);
+        if !already {
+            let out = runner::run(&fp, &commands::running()).await;
+            already = out.ok && out.stdout.lines().any(|l| l.trim() == id);
         }
-        Err(e) => toast_error(ui, &format!("could not run flatpak: {e}")),
-    }
+        if already {
+            already_running(&ui, &id, &title);
+            return;
+        }
+        let launcher =
+            gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE);
+        let mut full: Vec<&OsStr> = vec![fp.as_os_str()];
+        full.extend(argv.iter().map(OsStr::new));
+        match launcher.spawn(&full) {
+            Ok(p) => {
+                ui.running.borrow_mut().insert(id.clone());
+                let slow = if id == "com.valvesoftware.Steam" {
+                    " The first time, Steam downloads its own update (some 400 MB) before its window shows."
+                } else {
+                    " Its window can take a while to show."
+                };
+                ui.toasts.add_toast(
+                    adw::Toast::builder()
+                        .title(glib::markup_escape_text(&format!("Starting {title}.{slow}")))
+                        .timeout(8)
+                        .build(),
+                );
+                let (ui2, p2) = (ui.clone(), p.clone());
+                // Reaps the process when it ends, and says so if it ended with an
+                // error (flatpak run passes on the application's exit status).
+                p.wait_async(None::<&gio::Cancellable>, move |r| {
+                    ui2.running.borrow_mut().remove(&id);
+                    if r.is_ok() && p2.has_exited() && p2.exit_status() != 0 {
+                        toast_error(&ui2, &format!("{title} ended with exit status {}", p2.exit_status()));
+                    }
+                });
+            }
+            Err(e) => toast_error(&ui, &format!("could not run flatpak: {e}")),
+        }
+    });
+}
+
+/// Open on an application that is already running.
+fn already_running(ui: &Rc<Ui>, id: &str, title: &str) {
+    let steam = if id == "com.valvesoftware.Steam" {
+        " The first time, Steam downloads its own update (some 400 MB) before its window shows."
+    } else {
+        ""
+    };
+    let dialog = adw::AlertDialog::new(
+        Some(&format!("{title} is already running")),
+        Some(&format!(
+            "It was not started again. If no window shows yet, it is still starting.{steam}\n\n\
+             What is running: flatpak ps\nTo stop every copy of it: flatpak kill {id}"
+        )),
+    );
+    dialog.add_responses(&[("ok", "OK")]);
+    dialog.set_default_response(Some("ok"));
+    dialog.set_close_response("ok");
+    dialog.present(Some(&ui.window));
 }
 
 /// A short message for 2 seconds. It replaces the previous short one at
@@ -2504,6 +2557,31 @@ fn render_gaming(ui: &Rc<Ui>) {
     ar.add_suffix(&tag("for controllers", false));
     ar.add_suffix(&tag(if warn { "check" } else { "ok" }, warn));
     if uinput == gaming::DevNode::NotWritable {
+        ar.add_suffix(
+            &gtk::LinkButton::builder()
+                .label("steam-devices")
+                .uri("https://github.com/ValveSoftware/steam-devices")
+                .valign(gtk::Align::Center)
+                .build(),
+        );
+    }
+    g.add(&ar);
+    let valve = gaming::valve_controller_rules();
+    let ar = row(
+        if valve { "Valve's controller rules (steam-devices): installed" } else { "Valve's controller rules (steam-devices) are not installed" },
+        if valve {
+            "Steam Input can use PlayStation and Switch controllers fully."
+        } else {
+            "Xbox controllers and plain gamepads work without them. PlayStation and Switch controllers then work \
+             only as plain gamepads: Steam Input cannot reach their hidraw device (gyro, touchpad, lights). \
+             As root: put 60-steam-input.rules from steam-devices in /etc/udev/rules.d/, run \
+             udevadm control --reload-rules && udevadm trigger, and plug the controller in again."
+        },
+    );
+    ar.set_subtitle_selectable(!valve);
+    ar.add_suffix(&tag("for PlayStation and Switch", false));
+    ar.add_suffix(&tag(if valve { "ok" } else { "missing" }, !valve));
+    if !valve {
         ar.add_suffix(
             &gtk::LinkButton::builder()
                 .label("steam-devices")

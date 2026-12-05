@@ -80,6 +80,7 @@ GL extensions for the running driver; the MangoHud, gamescope and vkBasalt
 Vulkan layers, each row naming the launchers it is for (GeForce NOW streams its
 games, so it gets none); read\-only checks of
 .IR /dev/uinput ,
+Valve's controller rules (steam\-devices),
 .I /dev/ntsync
 and
 .BR vm.max_map_count .
@@ -101,6 +102,11 @@ permissions it asks for, with
 .B Reinstall
 and
 .BR Uninstall .
+Open does not start an application that is already running (from here or
+as
+.B flatpak ps
+lists it); it says so instead. The first start of Steam downloads Steam's own
+update before its window shows.
 Reinstall removes the application first: if the install then fails, it stays
 removed and Install brings it back. Data in
 .I ~/.var/app
@@ -171,6 +177,22 @@ containing the line
 .BR "\&.\& /etc/profile.d/flatpak.sh" ,
 then log out and in again. For every user and desktop, and what it changes, see
 the wiki page below.
+.SS Game controllers
+On Slackware, elogind gives the logged\-in user
+.I /dev/uinput
+and joystick devices, so Xbox controllers work as they are. PlayStation and
+Switch controllers also need their
+.I /dev/hidraw*
+device for Steam Input (gyro, touchpad), which stays root's without Valve's
+steam\-devices udev rules. To install them, as root: put
+.I 60\-steam\-input.rules
+from the steam\-devices repository in
+.IR /etc/udev/rules.d/ ,
+run
+.B udevadm control \-\-reload\-rules
+and
+.BR "udevadm trigger" ,
+and plug the controller in again. The wiki page below has the details.
 .SS NT synchronization for Wine and Proton
 Wine and Proton can use the kernel's NT synchronization through
 .IR /dev/ntsync ;

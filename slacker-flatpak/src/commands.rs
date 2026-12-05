@@ -197,6 +197,12 @@ pub fn run_app(inst: Inst, id: &str, branch: &str) -> Result<Vec<String>, String
 }
 
 /// `flatpak pin --user|--system`: which runtimes are kept on purpose.
+/// `flatpak ps --columns=application`: the applications running now, one
+/// line per instance. Reads only.
+pub fn running() -> Vec<String> {
+    args(&["ps", "--columns=application"])
+}
+
 pub fn pins(inst: Inst) -> Vec<String> {
     args(&["pin", inst.flag()])
 }
@@ -385,6 +391,7 @@ mod tests {
         assert_eq!(display(&repair_check(Inst::User)), "flatpak repair --user --dry-run");
         assert!(repair_check(Inst::System).iter().any(|a| a == "--dry-run"));
         assert_eq!(display(&repair(Inst::User)), "flatpak repair --user");
+        assert_eq!(display(&running()), "flatpak ps --columns=application");
         assert!(run_app(Inst::User, "org.gnome.baobab", "-x").is_err());
         assert_eq!(
             display(&install(Inst::User, "flathub", "org.gnome.baobab", "stable").unwrap()),

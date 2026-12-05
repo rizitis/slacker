@@ -376,6 +376,40 @@ fn dev_node_at(p: &Path) -> DevNode {
     }
 }
 
+/// Where udev rules files live; /etc first (it overrides the others).
+const UDEV_RULE_DIRS: &[&str] = &["/etc/udev/rules.d", "/lib/udev/rules.d", "/usr/lib/udev/rules.d"];
+
+/// Whether Valve's controller rules (steam-devices) are installed: a rules
+/// file named *steam-input* or one that names Valve's USB vendor id (28de).
+/// Without them hidraw stays root's, so Steam Input cannot use PlayStation
+/// and Switch controllers fully. Xbox controllers (xpad) and uinput get the
+/// logged-in user's access from elogind's own uaccess rules.
+pub fn valve_controller_rules() -> bool {
+    valve_rules_in(UDEV_RULE_DIRS.iter().map(Path::new))
+}
+
+fn valve_rules_in<'a>(dirs: impl Iterator<Item = &'a Path>) -> bool {
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if !name.ends_with(".rules") {
+                continue;
+            }
+            if name.contains("steam-input") {
+                return true;
+            }
+            // Rules files are small; a broken or unreadable one is skipped.
+            if let Ok(text) = std::fs::read_to_string(e.path()) {
+                if text.lines().any(|l| !l.trim_start().starts_with('#') && l.to_lowercase().contains("\"28de\"")) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// vm.max_map_count, if it can be read.
 pub fn max_map_count() -> Option<u64> {
     std::fs::read_to_string("/proc/sys/vm/max_map_count").ok()?.trim().parse().ok()
@@ -474,6 +508,22 @@ mod tests {
         assert_eq!(next_step(&s), Step::Ready);
         s.nvidia = None;
         assert_eq!(next_step(&s), Step::Ready);
+    }
+
+    #[test]
+    fn valve_rules_found_by_name_or_vendor() {
+        let base = std::env::temp_dir().join(format!("sf-rules-{}", std::process::id()));
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("70-uaccess.rules"), "SUBSYSTEM==\"input\", TAG+=\"uaccess\"\n# 28de in a comment\n").unwrap();
+        assert!(!valve_rules_in([a.as_path(), b.as_path(), Path::new("/nonexistent")].into_iter()));
+        std::fs::write(b.join("99-pads.rules"), "KERNEL==\"hidraw*\", ATTRS{idVendor}==\"28de\", TAG+=\"uaccess\"\n").unwrap();
+        assert!(valve_rules_in([a.as_path(), b.as_path()].into_iter()));
+        std::fs::remove_file(b.join("99-pads.rules")).unwrap();
+        std::fs::write(b.join("60-steam-input.rules"), "").unwrap();
+        assert!(valve_rules_in([a.as_path(), b.as_path()].into_iter()));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

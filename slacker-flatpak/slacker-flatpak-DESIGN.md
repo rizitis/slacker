@@ -667,3 +667,11 @@ flatpak ρωτάει «Which do you want to install (0 to abort)? [0-2]», πο�
   εντολές του Gaming δίνουν remote και branch ρητά (ελέγχθηκε στο σύστημα
   του r-tz). Το flatpak έφερε μόνο του `MangoHud 25.08` μαζί με το Prism,
   επειδή το MangoHud ήταν ήδη εγκατεστημένο σε άλλο branch.
+- **Παιχνίδια μόνο για Windows** (απόφαση r-tz): μόνο στο wiki, νέα ενότητα
+  «Windows games (Proton)», σύντομη· όχι στη man page (είναι ρυθμίσεις του
+  Steam). Ελέγχθηκε (GamingOnLinux, Ιούνιος 2025): το Steam beta έβγαλε τον
+  διακόπτη «Enable Steam Play for all other titles» και ανοίγει το Proton για
+  όλα· το wiki λέει και τα δύο (νέο Steam: ανοιχτό· παλιό: ο διακόπτης).
+  ProtonDB, anti-cheat, Proton-GE από ProtonPlus/ProtonUp-Qt, παραπομπή στο ntsync.
+  Ελέγχθηκε επίσης στο σύστημα του r-tz: χειριστήριο Xbox One αναγνωρίζεται
+  στο Steam χωρίς τα steam-devices.
