@@ -13,7 +13,7 @@ GUI_SRC="$ROOT/slacker-gui"
 FLATPAK_SRC="$ROOT/slacker-flatpak"
 
 FILES="README.md NEWS LICENSE TODO slack-desc doinst.sh slacker.SlackBuild slacker-banner.svg slacker.nfo"
-DONT="containers target vendor"
+DONT="containers target vendor ps4-controler-test"
 
 PRGNAM=slacker
 VERSION=$(awk -F'"' '/^version/ {print $2; exit}' "$CLI_SRC/Cargo.toml")
