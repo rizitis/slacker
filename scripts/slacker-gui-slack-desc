@@ -1,0 +1,19 @@
+# HOW TO EDIT THIS FILE:
+# The "handy ruler" below makes it easier to edit a package description. Line
+# up the first '|' above the ':' following the base package name, and the '|' on
+# the right side marks the last column you can put a character in. You must make
+# exactly 11 lines for the formatting to be correct. It's also customary to
+# leave one space after the ':'.
+
+           |-----handy-ruler------------------------------------------------------|
+slacker-gui: slacker-gui-gui (the gui of slacker-gui-cli)
+slacker-gui:
+slacker-gui: slacker-gui is the graphical front-end for slacker:
+slacker-gui: a GTK4/libadwaita window over the same commands you would type
+slacker-gui: in a terminal. It holds no package logic of its own.
+slacker-gui: There is no resolver, no GPG code and no database in it.
+slacker-gui:
+slacker-gui: Requires: slacker-cli
+slacker-gui: Conflict: slacker
+slacker-gui: https://forge.slackware.nl/rizitis/slacker/wiki/Slacker-GUI
+slacker-gui:
