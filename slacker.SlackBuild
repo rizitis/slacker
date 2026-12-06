@@ -372,3 +372,14 @@ else
   echo "gpg signing failed, removing $PACK.asc"
   rm -f "$PACK.asc"
 fi
+
+if [ -z "$ME" ] || [ "$ME" = root ]; then
+  echo "skip minisign signing: no login user found"
+elif TC="timestamp:$(date +%s) file:$(basename "$PACK")" \
+     && su - "$ME" -c "d=\$(mktemp -d) && cat > \"\$d/in\" && minisign -S -m \"\$d/in\" -x \"\$d/sig\" -t '$TC' >/dev/null && cat \"\$d/sig\"; r=\$?; rm -rf \"\$d\"; exit \$r" < "$PACK" > "$PACK.minisig2" \
+     && [ "$(head -c 19 "$PACK.minisig2")" = "untrusted comment: " ]; then
+  echo "signed as $ME: $PACK.minisig2"
+else
+  echo "minisign signing failed, removing $PACK.minisig2"
+  rm -f "$PACK.minisig2"
+fi
