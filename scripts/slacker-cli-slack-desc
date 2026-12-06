@@ -6,7 +6,7 @@
 # leave one space after the ':'.
 
            |-----handy-ruler------------------------------------------------------|
-slacker-cli: slacker-cli-cli (cli package manager)   +------------- -------------+
+slacker-cli: slacker-cli (cli package manager)       +------------- -------------+
 slacker-cli:                                         |   +-------------------+   |
 slacker-cli: A Slackware package manager in          |   | +=======+         |   |
 slacker-cli: Rust with full slackpkg action          |   | H +-----H-----+   |   |
@@ -16,4 +16,4 @@ slacker-cli: Optional: slacker-gui                   |   | H | +===+     |   |  
 slacker-cli: Conflict: slacker                       |   | H +-----------+   |   |
 slacker-cli:                                         |   | +=======+         |   |
 slacker-cli: HomePage:                               |   +---------H---------+   |
-slacker-cli: forge.slackware.nl/rizitis/slacker-cli  +-------------H-------------+
+slacker-cli: forge.slackware.nl/rizitis/slacker      +-------------H-------------+
