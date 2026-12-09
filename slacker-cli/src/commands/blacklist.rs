@@ -35,19 +35,44 @@ fn frozen_warn(raw: &str, rule: &config::BlacklistRule, active: &[&str]) -> Opti
     None
 }
 
+/// The blacklist holds freezes, pins and dependency exclusions. For a pin or a
+/// dependency exclusion, the message that points to its own command (`frozen`
+/// and `unfrozen` handle freezes only); None for a freeze, or a line the parser
+/// rejects (`unfrozen` can still remove such a line).
+fn not_a_freeze(rule: &str, removing: bool) -> Option<String> {
+    let r = config::parse_blacklist_rule(rule).ok()?;
+    if let Some((repo, pkg)) = r.pin_target() {
+        return Some(if removing {
+            format!("is a pin, not a freeze: use `slacker unpin {pkg}`")
+        } else {
+            format!("is a pin, not a freeze: use `slacker pin {repo}:{pkg}`")
+        });
+    }
+    let (p, d) = r.nodep()?;
+    Some(format!(
+        "is a dependency exclusion, not a freeze: use `slacker {} {p}:{d}`",
+        if removing { "undep" } else { "nodep" }
+    ))
+}
+
+/// The freeze rules of the blacklist file text, as written (comments and
+/// blanks dropped): every rule line that is not a pin or a dependency
+/// exclusion. Shown by `frozen` and `unfrozen` with no argument.
+fn freeze_rules(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(config::strip_comment)
+        .filter(|r| !r.is_empty())
+        .filter(|r| not_a_freeze(r, false).is_none())
+        .collect()
+}
+
 pub(crate) fn cmd_frozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<Outcome, String> {
     if names.is_empty() {
         // No argument: show the current freeze rules (pins are listed by `pin`,
         // dependency exclusions by `nodep`).
         let text =
             std::fs::read_to_string(cfg.config_dir.join("blacklist")).unwrap_or_default();
-        let rules: Vec<&str> = text
-            .lines()
-            .map(config::strip_comment)
-            .filter(|r| !r.is_empty())
-            .filter(|r| parse_pin_line(r).is_none())
-            .filter(|r| !r.starts_with('!'))
-            .collect();
+        let rules = freeze_rules(&text);
         if rules.is_empty() {
             println!("No frozen rules set.");
         } else {
@@ -76,6 +101,10 @@ pub(crate) fn cmd_frozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<Ou
     for (idx, n) in names.iter().enumerate() {
         let raw = n.trim().to_string();
         match config::parse_blacklist_rule(n) {
+            Ok(_) if not_a_freeze(&raw, false).is_some() => {
+                let why = not_a_freeze(&raw, false).unwrap_or_default();
+                syntax_errs.push(format!("{:<22} {why}", format!("\"{raw}\"")));
+            }
             Ok(rule) => {
                 if let Some(w) = frozen_warn(&raw, &rule, &active) {
                     all_warns.push(w);
@@ -267,22 +296,19 @@ pub(crate) fn cmd_unfrozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
 
-    // No argument: show the current rules (exact text) and stop.
+    // No argument: show the current freeze rules (exact text) and stop. Pins
+    // and dependency exclusions are listed by `unpin` and `undep`.
     if names.is_empty() {
-        let rules: Vec<&str> = text
-            .lines()
-            .map(config::strip_comment)
-            .filter(|r| !r.is_empty())
-            .collect();
+        let rules = freeze_rules(&text);
         if rules.is_empty() {
-            println!("The blacklist has no rules.");
+            println!("No frozen rules set.");
             println!(
                 "  {}",
                 ui::dim("to add a rule: `frozen <rule>`, e.g. `frozen vlc`, `frozen kde/`")
             );
             return Ok(Outcome::Ok);
         }
-        println!("{}", ui::blue("Current blacklist rules:"));
+        println!("{}", ui::blue("Current frozen rules:"));
         for r in &rules {
             println!("  {}", ui::white(r));
         }
@@ -299,6 +325,19 @@ pub(crate) fn cmd_unfrozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<
     // Canonicalise the requested rules the same way a file line is canonicalised,
     // then remove by exact literal match.
     let wanted: Vec<&str> = names.iter().map(|s| config::strip_comment(s)).collect();
+    // A pin or a dependency exclusion is removed by its own command; refuse the
+    // whole call, nothing changed, as `frozen` does.
+    let wrong: Vec<String> = wanted
+        .iter()
+        .filter_map(|w| not_a_freeze(w, true).map(|why| format!("{:<22} {why}", format!("\"{w}\""))))
+        .collect();
+    if !wrong.is_empty() {
+        return Err(format!(
+            "{} problem(s), nothing changed:\n  {}",
+            wrong.len(),
+            wrong.join("\n  ")
+        ));
+    }
     let (new_text, removed, not_found) = blacklist_remove(&text, &wanted);
 
     if removed.is_empty() {
@@ -337,8 +376,9 @@ pub(crate) fn cmd_unfrozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<
     Ok(Outcome::Ok)
 }
 
-/// If `rule` is a pin line `@repo 100% pkg`, return (repo, pkg). Mirrors the
-/// parser in config::parse_blacklist_rule so the two never disagree.
+/// If `rule` is a pin line `@repo 100% pkg`, return (repo, pkg). The parser in
+/// config::parse_blacklist_rule decides what is a pin, so the two never
+/// disagree (`@repo 100%pkg` is a freeze pattern there, not a pin).
 fn parse_pin_line(rule: &str) -> Option<(&str, &str)> {
     let after = rule.strip_prefix('@')?;
     let mut it = after.splitn(2, char::is_whitespace);
@@ -348,6 +388,7 @@ fn parse_pin_line(rule: &str) -> Option<(&str, &str)> {
     if repo.is_empty() || pkg.is_empty() || pkg.contains(char::is_whitespace) {
         return None;
     }
+    config::parse_blacklist_rule(rule).ok()?.pin_target()?;
     Some((repo, pkg))
 }
 
@@ -835,6 +876,31 @@ mod tests {
     use super::blacklist_remove;
     use super::{blacklist_remove_nodeps, nodep_spec, nodep_specs};
     use super::{blacklist_remove_pins, parse_pin_line};
+    use super::{freeze_rules, not_a_freeze};
+
+    #[test]
+    fn freeze_rules_leave_out_pins_and_nodeps() {
+        let text = "# head\nfirefox\n@alienbob 100% vlc  # pin\n!a:b\n!*:c\n@alienbob kde/\n\
+                    @conraid 100%odd\n!broken\n  \nsbopkg # note\n";
+        assert_eq!(
+            freeze_rules(text),
+            vec!["firefox", "@alienbob kde/", "@conraid 100%odd", "!broken", "sbopkg"]
+        );
+    }
+
+    #[test]
+    fn not_a_freeze_names_the_right_command() {
+        let add = |r: &str| not_a_freeze(r, false);
+        let del = |r: &str| not_a_freeze(r, true);
+        assert!(add("@alienbob 100% vlc").unwrap().contains("`slacker pin alienbob:vlc`"));
+        assert!(del("@alienbob 100% vlc").unwrap().contains("`slacker unpin vlc`"));
+        assert!(add("!a:b").unwrap().contains("`slacker nodep a:b`"));
+        assert!(del("!*:c").unwrap().contains("`slacker undep *:c`"));
+        for freeze in ["vlc", "kde/", "@alienbob vlc", "fcitx5*", "@conraid 100%odd", "!broken", "@x"] {
+            assert_eq!(add(freeze), None, "{freeze}");
+            assert_eq!(del(freeze), None, "{freeze}");
+        }
+    }
 
     #[test]
     fn nodep_spec_canonicalises_and_validates() {
@@ -878,6 +944,7 @@ mod tests {
         assert_eq!(parse_pin_line("vlc"), None); // bare freeze
         assert_eq!(parse_pin_line("@alienbob 100%"), None); // no package
         assert_eq!(parse_pin_line("@alienbob 100% a b"), None); // two names
+        assert_eq!(parse_pin_line("@alienbob 100%vlc"), None); // a freeze pattern for the parser
     }
 
     #[test]

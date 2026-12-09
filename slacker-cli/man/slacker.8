@@ -913,6 +913,13 @@ anything is written,
 prints what each rule will freeze and asks for confirmation;
 .B \-\-yes
 skips the prompts. Run with no argument to list the current frozen rules.
+A pin
+.RI ( "@repo 100% package" )
+or a dependency exclusion
+.RI ( !package:dependency )
+is not a freeze: it is refused, nothing is written, and the error names the
+command that adds it
+.RB ( pin " or " nodep ).
 .IP
 A freeze makes a matching candidate fall through to the next repository by
 priority rather than pinning the installed version; a package is held unchanged
@@ -933,8 +940,14 @@ or
 .I /
 are compared verbatim, never interpreted as a pattern, so a partial name can
 never match a longer rule and the wrong line is never removed. Run with no
-argument to list the current rules. Comment lines, blank lines, and any rule you
-did not name are left untouched; a rule that is not found is reported.
+argument to list the current frozen rules (pins and dependency exclusions are
+listed by
+.BR unpin " and " undep ).
+Comment lines, blank lines, and any rule you did not name are left untouched;
+a rule that is not found is reported. A pin or a dependency exclusion is not
+removed: it is refused, nothing is changed, and the error names the command
+that removes it
+.RB ( unpin " or " undep ).
 .TP
 .BI pin " REPO:PACKAGE"
 Pin a package to a single repository, ignoring priority \(em the positive

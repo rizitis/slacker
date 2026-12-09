@@ -1,23 +1,27 @@
 Version Beta 0.14.6
 =====
-This version has no changes to the slacker code.
-Bugs are definitely hidden somewhere and waiting, we just didn't happen to find anything in this version.
-So we decided to move on to the penultimate stage (the last one will be after the release of slackware-16.0)
-The penultimate is the separation of slacker packages, so that they satisfy all tastes and all systems properly.
-
-So from now on every release page we will have:
-- slacker-cli (as before)
-    - This is the real slacker, without the gtk4 gui suitable for use on servers and terminals,
-      for those who don't want or need clicks and buttons.
-- slacker-gui
-    - The gtk4 gui of slacker-cli
-    - Required: `slacker-cli`
-- slacker
-    - Slacker as it was until today, i.e. the cli and the gui in one package. (of course it conflict with the previous 2)
-- slacker-flatpak as independent package
-    - It can be installed alone
-    - Does not conflict with any other package
-    - Required: `flatpak`
+- Update: slacker-cli
+    - Fix bug #32 (reported by @gegechris99): `unfrozen` listed and removed
+      pins and dependency exclusions too, and `frozen` could add them
+      bypassing `pin`/`nodep`. Now both handle freeze rules only and refuse
+      a pin or a dependency exclusion, naming the right command (pin/unpin, nodep/undep).
+      Also a `@repo  100%pkg` line (no space) is a freeze, as the parser reads it:
+      `frozen` no longer hides it and `unpin` no longer removes it.
+- Update: man
+- Update: Release source-tarballs
+    - From now on every release page we will have:
+      - slacker-cli (as before)
+        - This is the real slacker, without the gtk4 gui suitable for use on servers and terminals,
+          for those who don't want or need clicks and buttons.
+    - slacker-gui
+        - The gtk4 gui of slacker-cli
+        - Required: `slacker-cli`
+    - slacker
+        - Slacker as it was until today, i.e. the cli and the gui in one package. (of course it conflict with the previous 2)
+    - slacker-flatpak as independent package
+        - It can be installed alone
+        - Does not conflict with any other package
+        - Required: `flatpak`
 ---
 
 Version Beta 0.14.5

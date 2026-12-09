@@ -49,7 +49,7 @@
 [SRC] helpers ..........config | pkgdb | repo | gpg | download | system
 [SRC] helpers ..........dist | mirrors | history | revert | stockdb | ui
 [SRC] helpers ..........manifest | space | stale | credentials | pkg
-[SRC] helpers ..........newconfig | template | changelog | banner
+[SRC] helpers ..........newconfig | template | changelog | banner(2)
 [DOC] ARCHITECTURE.md ..where everything lives, and what never changes
 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 
