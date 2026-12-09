@@ -26,6 +26,7 @@ DIRNAME3="$PRGNAM-cli-$VERSION3-source" # (cli)
 OUTPUT="/tmp/$DIRNAME"
 OUTPUT2="/tmp/$DIRNAME2"
 OUTPUT3="/tmp/$DIRNAME3"
+T=$(date)
 
 # Καθαρισμός αν υπάρχει ήδη
 rm -rf "$OUTPUT" "$OUTPUT2" "$OUTPUT3" || exit 1
@@ -50,45 +51,54 @@ for item in $DONT; do
 done
 cat $CWD/slacker-flatpak-slack-desc > "$OUTPUT2/"slack-desc
 # Make one more copy for slacker-flatpak
-tar -cvzf "/tmp/$DIRNAME2.tar.gz" -C /tmp "$DIRNAME2"
+tar --owner=0 --group=0 -cvzf "/tmp/$DIRNAME2.tar.gz" -C /tmp "$DIRNAME2"
 md5sum "/tmp/$DIRNAME2.tar.gz" > "/tmp/$DIRNAME2.md5"
+minisign -Sm "/tmp/$DIRNAME2.tar.gz" -t "r-tz: $T"
+minisign -Sm "/tmp/$DIRNAME2.md5" -t "r-tz: $T"
 
 # Αφαίρεση flatpak
 #find "$OUTPUT" -name "slacker-flatpak" -exec rm -rf {} +
 #rm "$OUTPUT/"slacker-flatpak.SlackBuild
 
-# Αφαίρεση ανεπιθύμητων φακέλων/αρχείων
-for item in $DONT; do
-    find "$OUTPUT2" -name "$item" -exec rm -rf {} +
-done
 cat $CWD/slacker-gui-slack-desc > "$OUTPUT/"slack-desc
 # Αντιγραφή slacker (gui) tarball & MD5
 cp -R "$GUI_SRC" "$OUTPUT/"
+
+# Αφαίρεση ανεπιθύμητων φακέλων/αρχείων (μετά την αντιγραφή του source)
+for item in $DONT; do
+    find "$OUTPUT" -name "$item" -exec rm -rf {} +
+done
 cat $CWD/slacker-gui.SlackBuild > "$OUTPUT/"slacker-gui.SlackBuild
 echo "slacker" > "$OUTPUT/"slack-conflicts
+echo "slacker-cli" > "$OUTPUT/"slack-required
 
 # Δημιουργία slacker (gui) tarball & MD5
-tar -cvzf "/tmp/$DIRNAME.tar.gz" -C /tmp "$DIRNAME"
+tar --owner=0 --group=0 -cvzf "/tmp/$DIRNAME.tar.gz" -C /tmp "$DIRNAME"
 md5sum "/tmp/$DIRNAME.tar.gz" > "/tmp/$DIRNAME.md5"
+minisign -Sm "/tmp/$DIRNAME.tar.gz" -t "r-tz: $T"
+minisign -Sm "/tmp/$DIRNAME.md5" -t "r-tz: $T"
 
 # Αφαίρεση gui
 #find "$OUTPUT" -name "slacker-gui" -exec rm -rf {} +
 #rm "$OUTPUT/"slacker-gui.SlackBuild
 
-# Αφαίρεση ανεπιθύμητων φακέλων/αρχείων
-for item in $DONT; do
-    find "$OUTPUT3" -name "$item" -exec rm -rf {} +
-done
 cat $CWD/slacker-cli-slack-desc > "$OUTPUT3/"slack-desc
 # Αντιγραφή πηγαίου κώδικα slacker-cli
 cp -R "$CLI_SRC" "$OUTPUT3/"
+
+# Αφαίρεση ανεπιθύμητων φακέλων/αρχείων (μετά την αντιγραφή του source)
+for item in $DONT; do
+    find "$OUTPUT3" -name "$item" -exec rm -rf {} +
+done
 cat $CWD/slacker-cli.SlackBuild > "$OUTPUT3/"slacker-cli.SlackBuild
 echo "slacker" > "$OUTPUT3/"slack-conflicts
 
 
 # Make one more copy for slacker-cli (no gui)
-tar -cvzf "/tmp/$DIRNAME3.tar.gz" -C /tmp "$DIRNAME3"
+tar --owner=0 --group=0 -cvzf "/tmp/$DIRNAME3.tar.gz" -C /tmp "$DIRNAME3"
 md5sum "/tmp/$DIRNAME3.tar.gz" > "/tmp/$DIRNAME3.md5"
+minisign -Sm "/tmp/$DIRNAME3.tar.gz" -t "r-tz: $T"
+minisign -Sm "/tmp/$DIRNAME3.md5" -t "r-tz: $T"
 
 # Καθαρισμός προσωρινού φακέλου
 rm -rf "$OUTPUT" "$OUTPUT2" "$OUTPUT3" || exit 1

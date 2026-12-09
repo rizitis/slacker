@@ -6,7 +6,7 @@
 # leave one space after the ':'.
 
            |-----handy-ruler------------------------------------------------------|
-slacker-gui: slacker-gui-gui (the gui of slacker-gui-cli)
+slacker-gui: slacker-gui (the gui of slacker-cli)
 slacker-gui:
 slacker-gui: slacker-gui is the graphical front-end for slacker:
 slacker-gui: a GTK4/libadwaita window over the same commands you would type

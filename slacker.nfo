@@ -1,6 +1,6 @@
     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓
     ▒ ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ▒
-    ▒          ██╗                ██╗ ░░slacker v0.14.5░░░ ▒
+    ▒          ██╗                ██╗ ░░slacker v0.14.6░░░ ▒
     ▒   ██████╗██║  █████╗ ██████╗██║ ██╗██████╗██╗████╗   ▒
     ▒   ██╔═══╝██║  ╚═══██╗██╔═══╝██║██╔╝██╔═██║████╔══╝   ▒
     ▒   ██████╗██║  ██████║██║    ████╔╝ ██████║██╔═╝      ▒
@@ -11,30 +11,32 @@
     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓
 
 ████ LOADING PACKAGE INFO ██████████████████████████████████████████████
-[0x01] PACKAGE   : slacker v0.14.5_beta.7  [OK]
+[0x01] PACKAGE   : slacker v0.14.6_beta.7  [OK]
 [0x02] TYPE      : APPLICATION (cli + gui + flatpak gui)  [OK]
 [0x03] SIZE      : 2.8 MiB  [OK]
 [0x04] DATE      : 2026-11-14  [OK]
-[0x05] MD5       :   []
+[0x05] MINISIGN2 : []
 [0x06] ARCH      : x86_64 i686  aarch64 [OK]
 [0x07] TARGET    : Slackware | development branch  [OK]
 [0x08] LANG      : Rust 1.89+ (cli) | 1.92+ (gui, flatpak gui)  [OK]
 [0x09] DEVELOPER : rizitis
 [0x0A] REQUIRES  : flatpak (for slacker-flatpak)
+[0x0B] REQUIRES  : slacker-cli (for slacker-gui)
+[0x0C] CONFLICTS : slacker conficts with slacker-{cli,gui}
 ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
 
 ████ FILE MAP STREAM ███████████████████████████████████████████████████
-[0x0000] /.........................LOADING
-[0x1000] usr/bin/.................slacker | slacker-gui | slacker-flatpak
-[0x2000] etc/slacker/.............slacker.conf | repos | mirrors
-[0x2100] etc/slacker/.............blacklist | distro-upgrade.conf
-[0x2200] etc/slacker/.............credentials.* | templates/
-[0x3000] usr/man/man8/............slacker.8
-[0x4000] usr/share/...............bash | zsh | fish completions
-[0x4100] usr/share/...............applications | polkit-1 | icons
-[0x5000] usr/doc/slacker-*/.......README.md | NEWS | CONF/ | SlackBuild
-[0x6000] var/cache/slacker/.......repos/ | packages/  (runtime)
-[0x7000] var/lib/slacker/.........trusted/ | quarantine/ | gpg/ | stock/
+[0x0000] /.......................LOADING
+[0x1000] usr/bin/................slacker | slacker-gui | slacker-flatpak
+[0x2000] etc/slacker/............slacker.conf | repos | mirrors
+[0x2100] etc/slacker/............blacklist | distro-upgrade.conf
+[0x2200] etc/slacker/............credentials.* | templates/
+[0x3000] usr/man/man8/...........slacker.8
+[0x4000] usr/share/..............bash | zsh | fish completions
+[0x4100] usr/share/..............applications | polkit-1 | icons
+[0x5000] usr/doc/slacker-*/......README.md | NEWS | CONF/ | SlackBuild
+[0x6000] var/cache/slacker/......repos/ | packages/  (runtime)
+[0x7000] var/lib/slacker/........trusted/ | quarantine/ | gpg/ | stock/
 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓
 
 ████ CODE MAP STREAM ███████████████████████████████████████████████████
@@ -47,7 +49,7 @@
 [SRC] helpers ..........config | pkgdb | repo | gpg | download | system
 [SRC] helpers ..........dist | mirrors | history | revert | stockdb | ui
 [SRC] helpers ..........manifest | space | stale | credentials | pkg
-[SRC] helpers ..........newconfig | template | changelog | banner | banner2
+[SRC] helpers ..........newconfig | template | changelog | banner
 [DOC] ARCHITECTURE.md ..where everything lives, and what never changes
 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
 

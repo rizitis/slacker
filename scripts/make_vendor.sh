@@ -12,7 +12,8 @@
 #     vendors/
 #     <script_dir>/make-vendors.sh
 #
-# Note: slacker-vendor-generate.py must live next to this script;
+# Note: slacker-vendor-generate.py and slacker-vendor-verify.py must live
+#       next to this script;
 #       staging happens in the script's directory, so it can be
 #       invoked from anywhere.
 
@@ -29,8 +30,10 @@ CLI_SRC="$ROOT/slacker-cli"
 GUI_SRC="$ROOT/slacker-gui"
 FLATPAK_SRC="$ROOT/slacker-flatpak"
 GENERATOR="slacker-vendor-generate.py"
+VERIFIER="slacker-vendor-verify.py"
+T=$(date)
 
-readonly SCRIPT_DIR ROOT VENDORS_DIR CLI_SRC GUI_SRC FLATPAK_SRC GENERATOR
+readonly SCRIPT_DIR ROOT VENDORS_DIR CLI_SRC GUI_SRC FLATPAK_SRC GENERATOR VERIFIER
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -54,16 +57,20 @@ clean_vendors_dir() {
     popd >/dev/null || exit 1
 }
 
-# Run the vendor generator for a crate and stage its outputs.
+# Run the vendor generator for a crate, stage its outputs, then verify them.
 #   $1  crate source directory
 #   $2  staging directory name (e.g. slacker-cli-vendor-1.2.3)
+# --force: always run `cargo vendor`, so a vendor/ left from an older
+# Cargo.lock is never reused. The verify step stops the script (set -e)
+# if the archive does not match Cargo.lock and crates.io.
 vendor_crate() {
     local src=$1
     local stage=$2
 
-    python "$GENERATOR" "$src"
+    python "$GENERATOR" --force "$src"
     mv vendor.tar.gz "$stage/$stage.tar.gz"
     mv vendor.json cargo-config.toml "$stage/"
+    python "$VERIFIER" "$src" "$stage/$stage.tar.gz" --record "$stage/vendor.json"
 }
 
 # ---------------------------------------------------------------------------
@@ -99,17 +106,23 @@ main() {
     vendor_crate "$FLATPAK_SRC" "$flatpak_stage"
 
     log "Creating archives"
-    tar -cvzf "$cli_tar" "$cli_stage/"
-    tar -cvzf "$gui_tar" "$gui_stage/"
-    tar -cvzf "$flatpak_tar" "$flatpak_stage/"
+    tar --owner=0 --group=0 -cvzf "$cli_tar" "$cli_stage/"
+    tar --owner=0 --group=0 -cvzf "$gui_tar" "$gui_stage/"
+    tar --owner=0 --group=0 -cvzf "$flatpak_tar" "$flatpak_stage/"
 
     log "Moving archives to $VENDORS_DIR"
     mv "$cli_tar" "$gui_tar" "$flatpak_tar" "$VENDORS_DIR"
+    minisign -Sm "$VENDORS_DIR"/"$cli_tar" -t "r-tz: $T"
+    minisign -Sm "$VENDORS_DIR"/"$gui_tar" -t "r-tz: $T"
+    minisign -Sm "$VENDORS_DIR"/"$flatpak_tar" -t "r-tz: $T"
 
-    log "Make vendors.tar,gz and md5sum"
+    log "Make vendors.tar,gz minisign2 and md5sum"
     pushd $ROOT || exit 1
-    tar -cvzf /tmp/vendors.tar.gz vendors
+    tar --owner=0 --group=0 -cvzf /tmp/vendors.tar.gz vendors
     md5sum /tmp/vendors.tar.gz > /tmp/vendors.md5
+    minisign -Sm "/tmp/vendors.tar.gz" -t "r-tz: $T"
+    minisign -Sm "/tmp/vendors.md5" -t "r-tz: $T"
+
     popd || exit 1
 
     log "Cleaning up staging directories"

@@ -42,6 +42,7 @@ root="$(dirname "$script_dir")"
 cargo_toml="$root/slacker-cli/Cargo.toml"
 man_page="$root/slacker-cli/man/slacker.8"
 slackbuild="$root/slacker.SlackBuild"
+slackbuild2="$root/slacker-master.SlackBuild"
 
 # Read the current version from Cargo.toml (source of truth).
 old="$(grep -m1 -E '^version[[:space:]]*=' "$cargo_toml" | sed -E 's/.*"([^"]+)".*/\1/')"
@@ -91,6 +92,11 @@ apply "man/slacker.8" "$man_page" \
 
 # 3) SlackBuild VERSION= line (handles both VERSION=${VERSION:-X} and VERSION=X).
 apply "slacker.SlackBuild" "$slackbuild" \
+    "s/(VERSION=\\\$\{VERSION:-)[0-9]+\.[0-9]+\.[0-9]+(\})/\1$new\2/; s/(^VERSION=)[0-9]+\.[0-9]+\.[0-9]+/\1$new/" \
+    "VERSION="
+
+# 4) SlackBuild-master VERSION= line (handles both VERSION=${VERSION:-X} and VERSION=X).
+apply "slacker-master.SlackBuild" "$slackbuild2" \
     "s/(VERSION=\\\$\{VERSION:-)[0-9]+\.[0-9]+\.[0-9]+(\})/\1$new\2/; s/(^VERSION=)[0-9]+\.[0-9]+\.[0-9]+/\1$new/" \
     "VERSION="
 

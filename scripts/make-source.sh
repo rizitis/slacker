@@ -12,7 +12,7 @@ CLI_SRC="$ROOT/slacker-cli"
 GUI_SRC="$ROOT/slacker-gui"
 
 FILES="README.md NEWS LICENSE TODO slack-desc doinst.sh slacker.SlackBuild slacker-banner.svg slacker.nfo"
-DONT="containers target vendor ps4-controler-test"
+DONT="containers target vendor ps4-controler-test slacker-master.SlackBuild"
 
 PRGNAM=slacker
 VERSION=$(awk -F'"' '/^version/ {print $2; exit}' "$CLI_SRC/Cargo.toml")
@@ -35,14 +35,18 @@ for item in $DONT; do
     find "$OUTPUT" -name "$item" -exec rm -rf {} +
 done
 
+T=$(date)
+
 # Δημιουργία slacker (cli+gui) tarball & MD5
-tar -cvzf "/tmp/$DIRNAME.tar.gz" -C /tmp "$DIRNAME"
+tar --owner=0 --group=0 -cvzf "/tmp/$DIRNAME.tar.gz" -C /tmp "$DIRNAME"
 md5sum "/tmp/$DIRNAME.tar.gz" > "/tmp/$DIRNAME.md5"
+minisign -Sm "/tmp/$DIRNAME.tar.gz" -t "r-tz: $T"
+minisign -Sm "/tmp/$DIRNAME.md5" -t "r-tz: $T"
 
 # Καθαρισμός προσωρινού φακέλου
 rm -rf "$OUTPUT" || exit 1
 sleep 1
-bash split-source.sh
+bash "$CWD/split-source.sh"
 
 echo ""
 echo "Done: /tmp/$DIRNAME.tar.gz and MD5"

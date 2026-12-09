@@ -1,20 +1,17 @@
 #!/bin/bash
 # Slackware build script for slacker
-# This SlackBuild builds the master branch.
-# It is not suggested to use it; it is not a stable and proper SlackBuild.
-#
+
 cd $(dirname $0) ; CWD=$(pwd)
 
 set -e
 
 PRGNAM=slacker
-VERSION=${VERSION:-0.14.5}
+VERSION=${VERSION:-0.14.6}
 BUILD=${BUILD:-1}
 TAG=${TAG:-_FRG}
 PKGTYPE=${PKGTYPE:-txz}
-# GUI=no / FLATPAK=no skip building slacker-gui / slacker-flatpak
+# GUI=no  skip building slacker-gui
 GUI=${GUI:-${gui:-yes}}
-FLATPAK=${FLATPAK:-${flatpak:-yes}}
 
 if [ -z "$ARCH" ]; then
   case "$( uname -m )" in
@@ -46,51 +43,6 @@ else
   SLKCFLAGS="-O2"
   LIBDIRSUFFIX=""
 fi
-
-# ---------------------------------------------------- #
-# BUILD CHECKS
-# -----------------------------------------------------#
-echo "BUILD CHECKS...................."
-# yes needed.
-echo "=============================================================="
-cat /etc/slackware-version
-echo "---------------------"
-cat /etc/os-release
-echo "=============================================================="
-
-while true; do
-    read -p "Keep going?; [Y/n]: " answer
-
-    case "$answer" in
-        ""|y|Y|yes|Yes|YES)
-            echo "Continuing..."
-            break
-            ;;
-
-        n|N|no|No|NO)
-            echo "STOP."
-            exit 1
-            ;;
-
-        *)
-            echo "Answer: y/yes or n/no."
-            ;;
-    esac
-done
-
-# rust-version in both Cargo.toml must cover what their Cargo.lock needs
-if [ -f "$CWD/scripts/check-msrv.sh" ]; then
-  if ! bash "$CWD/scripts/check-msrv.sh"; then
-    echo
-    echo "STOP: a rust-version in Cargo.toml is lower than its Cargo.lock needs."
-    echo "Raise it to the value shown above, then build again."
-    exit 1
-  fi
-else
-  echo "skip check-msrv checks"
-fi
-
-sleep 3
 
 # Pick the right example configs for the running release (stable vs -current).
 DIR=stable
@@ -264,49 +216,6 @@ else
   echo "skip slacker-gui build"
 fi
 
-# ---------------------------------------------------- #
-# SLACKER-FLATPAK
-# ----------------------------------------------------- #
-if [ -d "$CWD/slacker-flatpak" ]; then
-if [ "$FLATPAK" = "NO" ] || [ "$FLATPAK" = "no" ]; then
-echo "SLACKER-FLATPAK: skipped (FLATPAK=$FLATPAK)"
-else
-echo "SLACKER-FLATPAK......................."
-mkdir -p $TMP/slacker-flatpak
-cd $TMP/slacker-flatpak
-cp -R $CWD/slacker-flatpak/* .
-rm -rf target || true
-chown -R root:root .
-# same permission normalization as for slacker-cli above
-find . \( -type d          ! -perm 755 -exec chmod 00755 {} \; \) -o \
-       \( -type f   -perm /111 ! -perm 755 -exec chmod -f 755 {} + \) -o \
-       \( -type f ! -perm /111 ! -perm 644 -exec chmod -f 644 {} + \)
-
-if command -v cargo-auditable >/dev/null 2>&1; then
-  CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo auditable build --release --locked
-else
-  CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo build --release --locked
-fi
-CFLAGS="$SLKCFLAGS" CXXFLAGS="$SLKCFLAGS" cargo test --release --locked
-
-install -Dm755 target/release/slacker-flatpak $PKG/usr/bin/slacker-flatpak
-
-install -Dm644 data/nl.slackware.forge.rizitis.SlackerFlatpak.desktop \
-  $PKG/usr/share/applications/nl.slackware.forge.rizitis.SlackerFlatpak.desktop
-
-# install, not cp -a: cp -a would keep the owner of the source tree
-# (the user who unpacked it) and sbopkglint rejects uid/gid >= 1000.
-( cd data/icons && find hicolor -type f ) | while read -r f; do
-  install -Dm644 -o root -g root data/icons/"$f" $PKG/usr/share/icons/"$f"
-done
-
-mkdir -p $PKG/usr/man/man1
-install -m0644 man/slacker-flatpak.1 $PKG/usr/man/man1/slacker-flatpak.1
-gzip -9 $PKG/usr/man/man1/slacker-flatpak.1
-fi
-else
-  echo "skip slacker-flatpak build"
-fi
 
 # ------------------------------------- #
 # PKG
@@ -324,62 +233,3 @@ cat $CWD/doinst.sh > $PKG/install/doinst.sh
 
 cd $PKG
 /sbin/makepkg -l y -c n $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE
-
-# ------------------------------------- #
-# PKG-CHECKS
-# ------------------------------------- #
-echo "PKG-CHECKS........................."
-sleep 1
-if command -v sbopkglint >/dev/null 2>&1; then
-    sbopkglint $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE || true
-else
-    echo "skip cheks: sbopkglint not found."
-fi
-
-rm -rf /tmp/slacker_* /tmp/stockdb_test_*.db /tmp/stockdb_test_*.db.new /tmp/stockdb_test_*.txt
-echo "=============================================================="
-# login user, for cargo-audit and gpg signing
-ME=${SUDO_USER:-$(who -m | awk '{print $1}')}
-MEHOME=$(getent passwd "$ME" | cut -d: -f6)
-
-# audit the embedded dependency lists (cargo-auditable)
-if command -v cargo-audit >/dev/null 2>&1; then
-  for b in slacker slacker-gui slacker-flatpak; do
-    [ -f "$PKG/usr/bin/$b" ] || continue
-    cargo audit bin "$PKG/usr/bin/$b" || echo "WARNING: cargo audit reported problems in $b"
-  done
-else
-  if [ -n "$ME" ] && [ "$ME" != root ] && [ -x "$MEHOME/.cargo/bin/cargo-audit" ]; then
-    for b in slacker slacker-gui slacker-flatpak; do
-      [ -f "$PKG/usr/bin/$b" ] || continue
-      su - "$ME" -c "'$MEHOME/.cargo/bin/cargo-audit' audit bin '$PKG/usr/bin/$b'" \
-        || echo "WARNING: cargo audit reported problems in $b"
-    done
-  else
-    echo "skip audit: cargo-audit not found for root or for the login user"
-  fi
-fi
-echo "=============================================================="
-sleep 1
-PACK=$OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.$PKGTYPE
-
-if [ -z "$ME" ] || [ "$ME" = root ]; then
-  echo "skip gpg signing: no login user found"
-elif su - "$ME" -c "gpg --detach-sign --armor --output -" < "$PACK" > "$PACK.asc" \
-     && [ "$(head -n 1 "$PACK.asc")" = "-----BEGIN PGP SIGNATURE-----" ]; then
-  echo "signed as $ME: $PACK.asc"
-else
-  echo "gpg signing failed, removing $PACK.asc"
-  rm -f "$PACK.asc"
-fi
-
-if [ -z "$ME" ] || [ "$ME" = root ]; then
-  echo "skip minisign signing: no login user found"
-elif TC="timestamp:$(date +%s) file:$(basename "$PACK")" \
-     && su - "$ME" -c "d=\$(mktemp -d) && cat > \"\$d/in\" && minisign -S -m \"\$d/in\" -x \"\$d/sig\" -t '$TC' >/dev/null && cat \"\$d/sig\"; r=\$?; rm -rf \"\$d\"; exit \$r" < "$PACK" > "$PACK.minisig2" \
-     && [ "$(head -c 19 "$PACK.minisig2")" = "untrusted comment: " ]; then
-  echo "signed as $ME: $PACK.minisig2"
-else
-  echo "minisign signing failed, removing $PACK.minisig2"
-  rm -f "$PACK.minisig2"
-fi
