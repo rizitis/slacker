@@ -12,7 +12,7 @@ CLI_SRC="$ROOT/slacker-cli"
 GUI_SRC="$ROOT/slacker-gui"
 FLATPAK_SRC="$ROOT/slacker-flatpak"
 
-FILES="README.md NEWS LICENSE TODO slack-desc doinst.sh slacker.SlackBuild slacker-banner.svg slacker.nfo"
+FILES="README.md NEWS LICENSE TODO slack-desc doinst.sh slacker.SlackBuild slacker-banner.svg slacker.nfo CONTRIBUTORS"
 DONT="containers target vendor ps4-controler-test slacker.SlackBuild"
 
 PRGNAM=slacker

@@ -121,8 +121,12 @@ install -m0755 target/release/slacker $PKG/usr/bin/slacker
 find $PKG | xargs file | grep -e "executable" -e "shared object" | grep ELF | cut -f 1 -d : | xargs strip --strip-unneeded 2> /dev/null
 
 # docs
+DOCS="README.md NEWS LICENSE TODO slack-desc doinst.sh slacker.SlackBuild slacker-banner.svg slacker.nfo CONTRIBUTORS"
 mkdir -p $PKG/usr/doc/$PRGNAM-$VERSION/CONF
-install -m0644 $CWD/README.md $CWD/NEWS $PKG/usr/doc/$PRGNAM-$VERSION/
+#install -m0644 $CWD/README.md $CWD/NEWS $CWD/CONTRIBUTORS $PKG/usr/doc/$PRGNAM-$VERSION/
+pushd $CWD || exit 1
+install -m0644 $DOCS $PKG/usr/doc/$PRGNAM-$VERSION/
+popd || exit 1
 install -m0644 CONF/etc-slacker/"$DIR"/"$ARCH"/* $PKG/usr/doc/$PRGNAM-$VERSION/CONF/
 cat $CWD/$PRGNAM.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild
 

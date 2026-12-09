@@ -174,7 +174,7 @@ install -m0644 contrib/slacker.fish \
 
 # Finish docs job...
 popd || exit 1
-DOCS="README.md NEWS LICENSE slacker.nfo TODO"
+DOCS="README.md NEWS LICENSE slacker.nfo TODO CONTRIBUTORS"
 cp $CWD/$DOCS "$PKGDOC/"
 cat $CWD/$PRGNAM.SlackBuild > $PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild
 

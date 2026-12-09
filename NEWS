@@ -10,7 +10,7 @@ Version Beta 0.14.6
 - Update: man
 - Update: Release source-tarballs
     - From now on every release page we will have:
-      - slacker-cli (as before)
+    - slacker-cli (as before)
         - This is the real slacker, without the gtk4 gui suitable for use on servers and terminals,
           for those who don't want or need clicks and buttons.
     - slacker-gui
