@@ -63,11 +63,27 @@ slacker upgrade-all
 ```
 ---
 
+## Packages
+
+From 0.14.6 slacker comes as four packages; pick what you need:
+
+| Package | What it is |
+|---|---|
+| `slacker-cli` | the command-line tool only (servers, terminals) |
+| `slacker-gui` | the GTK4 front-end only; requires `slacker-cli` |
+| `slacker` | `slacker-cli` and `slacker-gui` in one package; never install it next to them |
+| `slacker-flatpak` | the Flatpak program; stands alone, requires `flatpak` |
+
+How to build them, move between them, and check the minisign signatures of the
+release files: [Installation](https://forge.slackware.nl/rizitis/slacker/wiki/Installation).
+
+---
+
 ## Documentation
 
 | | |
 |---|---|
-| [Installation](https://forge.slackware.nl/rizitis/slacker/wiki/Installation) | binary package and building from source |
+| [Installation](https://forge.slackware.nl/rizitis/slacker/wiki/Installation) | binary package, the four packages, building from source, checking signatures |
 | [Quick Start](https://forge.slackware.nl/rizitis/slacker/wiki/Quick-Start) | first-time setup, step by step |
 | [Configuration](https://forge.slackware.nl/rizitis/slacker/wiki/Configuration) | `slacker.conf`, `mirrors`, `repos`, `blacklist` |
 | [Repositories and Priority](https://forge.slackware.nl/rizitis/slacker/wiki/Repositories-and-Priority) | the priority model, `subtree`, pins, `@` selectors |
@@ -99,6 +115,8 @@ slacker upgrade-all
 ## slacker-gui -- GTK4/libadwaita front-end for slacker
 
 > slacker-gui is **OPTIONAL**
+>
+> It comes in the `slacker` package, or alone as `slacker-gui` (requires `slacker-cli`).
 
 It contains no package logic: it
 runs the slacker binary, reads what slacker prints, and lays it out.
@@ -113,6 +131,8 @@ runs the slacker binary, reads what slacker prints, and lays it out.
 ## slacker-flatpak -- Flatpak Slack-Store!
 
 > slacker-flatpak is **OPTIONAL**
+>
+> Its own `slacker-flatpak` package: needs only `flatpak`, conflicts with nothing.
 
 1. Explore to flathub and more remotes
 2. search, install, remove, run flatpaks
