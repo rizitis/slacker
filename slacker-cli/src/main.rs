@@ -505,6 +505,20 @@ fn command_name(cmd: &Cmd) -> &'static str {
     }
 }
 
+/// The packages slacker itself comes as (from 0.14.6): `slacker` (the tool and
+/// slacker-gui in one), or `slacker-cli` and `slacker-gui`. None of them is in
+/// a repository's baseline, so clean-system must never see them as foreign.
+/// slacker-flatpak is a package of its own and is not listed: whoever wants it
+/// kept blacklists it.
+fn is_own_package(name: &str) -> bool {
+    matches!(name, "slacker" | "slacker-cli" | "slacker-gui")
+}
+
+/// The packages that replace the slacker program itself (`/usr/bin/slacker`).
+fn carries_slacker_binary(name: &str) -> bool {
+    matches!(name, "slacker" | "slacker-cli")
+}
+
 fn confirm(prompt: &str, assume_yes: bool) -> bool {
     if assume_yes {
         return true;
@@ -4850,6 +4864,29 @@ mod freshness_tests {
     }
 }
 
+
+#[cfg(test)]
+mod own_package_tests {
+    use super::*;
+
+    #[test]
+    fn own_packages_are_slacker_cli_and_gui_not_flatpak() {
+        for n in ["slacker", "slacker-cli", "slacker-gui"] {
+            assert!(is_own_package(n), "{n}");
+        }
+        for n in ["slacker-flatpak", "slacker-sbo", "slackpkg", "slacker-cli-extra", ""] {
+            assert!(!is_own_package(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn only_slacker_and_slacker_cli_carry_the_program() {
+        assert!(carries_slacker_binary("slacker"));
+        assert!(carries_slacker_binary("slacker-cli"));
+        assert!(!carries_slacker_binary("slacker-gui"));
+        assert!(!carries_slacker_binary("slacker-flatpak"));
+    }
+}
 
 #[cfg(test)]
 mod foundational_tests {

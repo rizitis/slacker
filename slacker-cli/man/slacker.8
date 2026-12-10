@@ -775,8 +775,10 @@ exact build, or the same name with the same build tag; for a tagless one, any
 immutable repo that provides its name). Use these to protect
 SBo/local builds and packages from
 .IR extra/ ", " testing/ ", " patches/
-that you keep installed. It never lists slacker itself, nor a fallback kernel
-saved by
+that you keep installed. It never lists slacker itself (the
+.BR slacker ", " slacker-cli " and " slacker-gui
+packages; slacker-flatpak is a package of its own, blacklist it to keep it),
+nor a fallback kernel saved by
 .IR /boot/make-kernel-backup ,
 whatever
 .B BACKUP_NAME
