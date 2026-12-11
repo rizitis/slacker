@@ -1,4 +1,9 @@
-### minisign (post-quantum, needs minisign 2.0 or later from SBo)
+### GENERAL RELASES NOTE
+
+From version 0.14.6
+Every file comes with a minisign signature (.minisig2).
+
+#### minisign (post-quantum, needs minisign 2.0 or later from SBo)
 
 My public SLH-DSA key is `U0y84xSMkNdks+1lV7wi//V0p19KFUrDO++Fky4uUQP83e3aaRRVtNwP`
 and is also published at:
@@ -14,14 +19,17 @@ and is also published at:
 minisign -Vm slacker-cli-0.14.6-source.tar.gz -P U0y84xSMkNdks+1lV7wi//V0p19KFUrDO++Fky4uUQP83e3aaRRVtNwP
 ```
 
-The output will be something like:
+Output will be something like:
 
 ```
 Signature and comment signature verified
 Trusted comment: r-tz: Wed Dec  9 22:03:14 EET 2026
 ```
 
-Note: the `slacker-cli-0.14.6-source.tar.gz.minisig2` file must be in the same directory as `slacker-cli-0.14.6-source.tar.gz`.
+> **Note**: the `slacker-cli-0.14.6-source.tar.gz.minisig2` file
+> must be downloaded in the same directory next to `slacker-cli-0.14.6-source.tar.gz`
+
+
 
 Version Beta 0.14.6
 =====
