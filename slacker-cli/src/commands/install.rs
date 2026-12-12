@@ -1148,7 +1148,7 @@ pub(crate) fn cmd_upgrade_all(cli: &Cli, cfg: &Config) -> Result<Outcome, String
         println!("Nothing selected.");
         return Ok(Outcome::Ok);
     }
-    let self_upgrade = chosen.iter().any(|a| a.id.name == "slacker");
+    let self_upgrade = chosen.iter().any(|a| crate::carries_slacker_binary(&a.id.name));
     let resolve = cfg.resolve_deps && !cli.no_deps;
     let roots: Vec<_> =
         chosen.iter().map(|&a| (a.clone(), InstallAction::Upgrade)).collect();

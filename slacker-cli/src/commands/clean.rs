@@ -117,9 +117,9 @@ pub(crate) fn cmd_clean_system(cli: &Cli, cfg: &Config) -> Result<Outcome, Strin
             // dist-upgrade phase that reuses this logic) must not delete the
             // running package manager — and the _FRG/third-party build of
             // slacker belongs to no official repo, so without this guard it
-            // would look "foreign". The name is taken from our own package so a
-            // rename of the project keeps the guard correct.
-            if p.name.as_str() == env!("CARGO_PKG_NAME") {
+            // would look "foreign". Since 0.14.6 slacker also comes as
+            // slacker-cli and slacker-gui (`is_own_package`).
+            if crate::is_own_package(p.name.as_str()) {
                 return false;
             }
             // Nor a fallback kernel saved by /boot/make-kernel-backup.

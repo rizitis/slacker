@@ -844,6 +844,14 @@ impl BlacklistRule {
         self.nodep.as_ref().map(|(p, d)| (p.as_str(), d.as_str()))
     }
 
+    /// (repo, package) for a pin `@repo 100% package`, else None.
+    pub fn pin_target(&self) -> Option<(&str, &str)> {
+        if !self.pin {
+            return None;
+        }
+        Some((self.repo.as_deref()?, self.pin_name.as_deref()?))
+    }
+
     /// A freeze rule that needs the repos' package lists to match an installed
     /// package: a series rule, or an `@repo` one (series and source repo come
     /// from PACKAGES.TXT, never from the pkgtools record).
@@ -863,8 +871,7 @@ impl BlacklistRule {
 
     /// A short human description of what this rule freezes.
     pub fn describe(&self) -> String {
-        // A pin is the positive rule, not a freeze — describe it as such (it can
-        // reach here via `frozen "@repo 100% pkg"`, which parses as a pin).
+        // A pin is the positive rule, not a freeze — describe it as such.
         if self.pin {
             let repo = self.repo.as_deref().unwrap_or("?");
             let name = self.pin_name.as_deref().unwrap_or("?");

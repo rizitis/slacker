@@ -1,1 +1,4 @@
-. (This is a dot!)
+Add support for minisign...
+minisign (post-quantum, needs minisign 2.0 or later from SBo)
+
+    minisign -Vm PACKAGE.tar.gz -P U0y84xSMkNdks+1lV7wi//V0p19KFUrDO++Fky4uUQP83e3aaRRVtNwP

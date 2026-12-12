@@ -61,6 +61,10 @@ the wording; keep the meaning.
   A change in slacker-gui or slacker-flatpak: build and test there too.
 - Do not touch upgrade-dist, versions, NEWS or packaging. Do not add or update
   dependencies unless asked.
+- No code for something nothing uses yet (a signature format, a repository
+  layout, a tool no repository ships). Wait for a real case to test against.
+- Signatures are checked with the external tools (gpg2, and minisign when its
+  time comes), argv only, never with a crate.
 - Do not commit or push. Never open, update or comment on pull requests or issues.
 ```
 

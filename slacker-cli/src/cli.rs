@@ -309,7 +309,8 @@ pub(crate) enum Cmd {
     ///
     /// Each argument is one rule: a glob (`*`, `?`) or a regex, a `series/`, or
     /// `@repo PATTERN` (quote rules with spaces). Run with no argument to list
-    /// the current frozen rules.
+    /// the current frozen rules. Pins and dependency exclusions are added with
+    /// `pin` and `nodep`.
     Frozen {
         /// Rules to add: a glob or regex, a `series/`, or `@repo PATTERN`.
         #[arg(value_name = "RULE")]
@@ -319,8 +320,9 @@ pub(crate) enum Cmd {
     ///
     /// Each argument must match an existing rule EXACTLY, as a literal string:
     /// special characters like `.*`, `*`, `-` or `/` are compared verbatim,
-    /// never as a pattern. Run with no argument to list the current rules. Quote
-    /// rules with spaces.
+    /// never as a pattern. Run with no argument to list the current frozen
+    /// rules. Quote rules with spaces. Pins and dependency exclusions are
+    /// removed with `unpin` and `undep`.
     Unfrozen {
         /// Rules to remove, written exactly as `frozen` lists them.
         #[arg(value_name = "RULE")]
