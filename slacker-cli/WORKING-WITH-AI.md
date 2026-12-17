@@ -118,6 +118,12 @@ These all happened while developing slacker with AI:
 - **Shared code changed quietly.** A change made for one command also changed
   another (upgrade-dist), because they share a function. Nobody was told until
   later. Ask which commands call what was changed.
+- **Lookups that drop part of the key.** The md5 of a package was looked up by
+  its file name alone, with the directory thrown away. It worked until
+  -current shipped the same file name in `slackware64/x/` and in
+  `testing/`, as different builds; then 18 upgrades failed with "md5 mismatch".
+  When code maps one thing to another, ask what happens if the key is not
+  unique, and test that case with real data.
 - **Weak security defaults.** A pinned repository whose signed list was missing
   only got a yellow warning. A sandbox test showed that a tampered package then
   installed. Now a pinned repository whose list cannot be verified is not used

@@ -66,6 +66,46 @@ fn freeze_rules(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// `frozen NAME` with a plain package name (optionally `@scope NAME`) freezes
+/// that package only, in any version: it is written to the blacklist as
+/// `^NAME-[^-]+-[^-]+-[^-]+$`, a regex every slacker version reads the same way.
+/// A rule already in the file keeps its meaning: a plain word there is still
+/// matched anywhere in the package id, as it always was. None when the
+/// argument is not a plain name (a glob, a regex, a series, a pin, ...).
+fn exact_name_rule(arg: &str) -> Option<String> {
+    let arg = arg.trim();
+    let (scope, name) = match arg.strip_prefix('@') {
+        Some(after) => {
+            let mut it = after.splitn(2, char::is_whitespace);
+            let repo = it.next()?.trim();
+            let name = it.next()?.trim();
+            if repo.is_empty() {
+                return None;
+            }
+            (Some(repo), name)
+        }
+        None => (None, arg),
+    };
+    let plain = !name.is_empty()
+        && !name.starts_with('-')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c));
+    if !plain {
+        return None;
+    }
+    let mut re = String::from("^");
+    for c in name.chars() {
+        if c == '.' || c == '+' {
+            re.push('\\');
+        }
+        re.push(c);
+    }
+    re.push_str("-[^-]+-[^-]+-[^-]+$");
+    Some(match scope {
+        Some(r) => format!("@{r} {re}"),
+        None => re,
+    })
+}
+
 pub(crate) fn cmd_frozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<Outcome, String> {
     if names.is_empty() {
         // No argument: show the current freeze rules (pins are listed by `pin`,
@@ -98,9 +138,18 @@ pub(crate) fn cmd_frozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<Ou
     let mut syntax_errs: Vec<String> = Vec::new();
     let mut all_warns: Vec<String> = Vec::new();
     let mut repo_issue = false; // a message referred to an unknown/inactive repo
+    // A plain name given here becomes its exact-name rule (`exact_name_rule`);
+    // `given` keeps what the user typed, for the messages.
+    let mut given: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (idx, n) in names.iter().enumerate() {
-        let raw = n.trim().to_string();
-        match config::parse_blacklist_rule(n) {
+        let raw = match exact_name_rule(n) {
+            Some(r) => {
+                given.insert(r.clone(), n.trim().to_string());
+                r
+            }
+            None => n.trim().to_string(),
+        };
+        match config::parse_blacklist_rule(&raw) {
             Ok(_) if not_a_freeze(&raw, false).is_some() => {
                 let why = not_a_freeze(&raw, false).unwrap_or_default();
                 syntax_errs.push(format!("{:<22} {why}", format!("\"{raw}\"")));
@@ -182,8 +231,13 @@ pub(crate) fn cmd_frozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<Ou
     let mut to_add: Vec<(String, config::BlacklistRule)> = Vec::new();
     let mut already: Vec<String> = Vec::new();
     for (raw, rule) in rules {
-        if present.contains(&raw) {
-            already.push(raw);
+        // A plain name already in the file as it was typed (an older rule, which
+        // matches the name anywhere) already freezes that package.
+        let typed = given.get(&raw).cloned();
+        if let Some(t) = typed.filter(|t| present.contains(t)) {
+            already.push(t);
+        } else if present.contains(&raw) {
+            already.push(given.get(&raw).cloned().unwrap_or(raw));
         } else {
             to_add.push((raw, rule));
         }
@@ -223,13 +277,32 @@ pub(crate) fn cmd_frozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<Ou
     // Always confirm before writing: spell out exactly what will be frozen.
     println!("About to add {} blacklist rule(s):", to_add.len());
     for (i, (raw, rule)) in to_add.iter().enumerate() {
-        println!(
-            "  {}. {}  {}  {}",
-            i + 1,
-            ui::white(&format!("\"{raw}\"")),
-            ui::dim("→"),
-            rule.describe()
-        );
+        match given.get(raw) {
+            Some(typed) => {
+                let (scope, name) = match typed.strip_prefix('@') {
+                    Some(a) => {
+                        let mut it = a.splitn(2, char::is_whitespace);
+                        let r = it.next().unwrap_or("").trim();
+                        (format!("in repo '{r}' only"), it.next().unwrap_or("").trim().to_string())
+                    }
+                    None => ("in all repos".to_string(), typed.clone()),
+                };
+                println!(
+                    "  {}. {}  {}  the package '{name}' only, any version, {scope}",
+                    i + 1,
+                    ui::white(&format!("\"{typed}\"")),
+                    ui::dim("→"),
+                );
+                println!("     {}", ui::dim(&format!("written as: {raw}")));
+            }
+            None => println!(
+                "  {}. {}  {}  {}",
+                i + 1,
+                ui::white(&format!("\"{raw}\"")),
+                ui::dim("→"),
+                rule.describe()
+            ),
+        }
     }
     if cli.dry_run {
         println!("(dry-run: nothing changed)");
@@ -324,7 +397,20 @@ pub(crate) fn cmd_unfrozen(cli: &Cli, cfg: &Config, names: &[String]) -> Result<
 
     // Canonicalise the requested rules the same way a file line is canonicalised,
     // then remove by exact literal match.
-    let wanted: Vec<&str> = names.iter().map(|s| config::strip_comment(s)).collect();
+    // A plain name that is not a rule in the file as written stands for the
+    // exact-name rule `frozen NAME` writes (`exact_name_rule`).
+    let in_file = freeze_rules(&text);
+    let mapped: Vec<String> = names
+        .iter()
+        .map(|s| {
+            let w = config::strip_comment(s);
+            match exact_name_rule(w) {
+                Some(r) if !in_file.contains(&w) && in_file.contains(&r.as_str()) => r,
+                _ => w.to_string(),
+            }
+        })
+        .collect();
+    let wanted: Vec<&str> = mapped.iter().map(String::as_str).collect();
     // A pin or a dependency exclusion is removed by its own command; refuse the
     // whole call, nothing changed, as `frozen` does.
     let wrong: Vec<String> = wanted
@@ -877,6 +963,40 @@ mod tests {
     use super::{blacklist_remove_nodeps, nodep_spec, nodep_specs};
     use super::{blacklist_remove_pins, parse_pin_line};
     use super::{freeze_rules, not_a_freeze};
+    use super::exact_name_rule;
+
+    #[test]
+    fn a_plain_name_becomes_an_exact_name_rule() {
+        let e = |a: &str| exact_name_rule(a);
+        assert_eq!(e("slacker").as_deref(), Some("^slacker-[^-]+-[^-]+-[^-]+$"));
+        assert_eq!(e(" kernel-generic ").as_deref(), Some("^kernel-generic-[^-]+-[^-]+-[^-]+$"));
+        assert_eq!(e("gtk+").as_deref(), Some("^gtk\\+-[^-]+-[^-]+-[^-]+$"));
+        assert_eq!(e("python3.11").as_deref(), Some("^python3\\.11-[^-]+-[^-]+-[^-]+$"));
+        assert_eq!(e("@conraid vlc").as_deref(), Some("@conraid ^vlc-[^-]+-[^-]+-[^-]+$"));
+        for not_plain in ["fcitx5*", "vlc-?", "kde/", "^vlc-[0-9]", "xf86-.*-202.*", "!a:b",
+                          "@alienbob 100% vlc", "@alienbob kde/", "@x", "", "-foo", "a b"] {
+            assert_eq!(e(not_plain), None, "{not_plain}");
+        }
+    }
+
+    #[test]
+    fn an_exact_name_rule_matches_only_that_package() {
+        let rule = crate::config::parse_blacklist_rule(&exact_name_rule("slacker").unwrap()).unwrap();
+        for (id, hit) in [
+            ("slacker-0.14.6-x86_64-1_FRG", true),
+            ("slacker-0.3.RC.0-x86_64-1cf", true),
+            ("slacker-git20261201-x86_64-1", true),
+            ("slacker-cli-0.14.6-x86_64-1_FRG", false),
+            ("slacker-gui-7.0.0-x86_64-1_FRG", false),
+            ("slacker-flatpak-2.0.0-x86_64-1cf", false),
+            ("myslacker-1.0-x86_64-1", false),
+        ] {
+            assert_eq!(rule.matches(id, None, None), hit, "{id}");
+        }
+        let gtk = crate::config::parse_blacklist_rule(&exact_name_rule("gtk+").unwrap()).unwrap();
+        assert!(gtk.matches("gtk+-1.2.10-x86_64-9", None, None));
+        assert!(!gtk.matches("gtk+2-2.24.33-x86_64-5", None, None));
+    }
 
     #[test]
     fn freeze_rules_leave_out_pins_and_nodeps() {

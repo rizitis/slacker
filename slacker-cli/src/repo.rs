@@ -667,16 +667,13 @@ pub fn load_repo(repo: &Repo, cache_root: &Path, arch: &str) -> Result<Vec<Avail
 
     let mut out = parse_packages_txt(&pkg_text, &repo.name);
     out.retain(|p| arch_compatible(&p.id.arch, arch));
+    let (md5_names, sha_names, sha512_names) =
+        (unique_names(&md5_map), unique_names(&sha_map), unique_names(&sha512_map));
     for p in out.iter_mut() {
-        if let Some(m) = md5_map.get(&p.filename) {
-            p.md5 = Some(m.clone());
-        }
-        if let Some(s) = sha_map.get(&p.filename) {
-            p.sha = Some(s.clone());
-        }
-        if let Some(s) = sha512_map.get(&p.filename) {
-            p.sha512 = Some(s.clone());
-        }
+        let path = norm_path(&format!("{}{}", p.location, p.filename));
+        p.md5 = checksum_for(&md5_map, &md5_names, &path, &p.filename);
+        p.sha = checksum_for(&sha_map, &sha_names, &path, &p.filename);
+        p.sha512 = checksum_for(&sha512_map, &sha512_names, &path, &p.filename);
     }
     Ok(out)
 }
@@ -969,8 +966,52 @@ pub fn checksums_equal_sha512(a: &str, b: &str) -> bool {
     parse_checksums_len(a, 128) == parse_checksums_len(b, 128)
 }
 
-/// Parse a CHECKSUMS-style file mapping filename -> hash, keeping only entries
-/// whose hash is exactly `hexlen` characters (32 for md5, 64 for sha256).
+/// A path from CHECKSUMS or PACKAGES.TXT without "./", empty parts or
+/// trailing "/", so "./slackware64/x//f.txz" and "slackware64/x/f.txz" match.
+fn norm_path(path: &str) -> String {
+    path.split('/').filter(|c| !c.is_empty() && *c != ".").collect::<Vec<_>>().join("/")
+}
+
+/// File name -> hash for names listed only once in a CHECKSUMS map. A name
+/// listed twice (e.g. the same file name in slackware64/x and testing/) is
+/// left out, so it is never matched by name alone.
+fn unique_names(map: &HashMap<String, String>) -> HashMap<String, Option<String>> {
+    let mut out: HashMap<String, Option<String>> = HashMap::new();
+    for (path, hash) in map {
+        let name = path.rsplit('/').next().unwrap_or(path).to_string();
+        out.entry(name).and_modify(|h| *h = None).or_insert_with(|| Some(hash.clone()));
+    }
+    out
+}
+
+/// The hash of the package at PATH (location + file name). A subtree's
+/// PACKAGES.TXT gives the location from the tree's top
+/// (./testing/packages/...) while its CHECKSUMS.md5 starts below it
+/// (./packages/...), so PATH is tried without its leading directories too.
+/// If no entry has any of these paths, the entry with the same file name,
+/// when the name is listed only once.
+fn checksum_for(
+    map: &HashMap<String, String>,
+    names: &HashMap<String, Option<String>>,
+    path: &str,
+    filename: &str,
+) -> Option<String> {
+    let mut rest = path;
+    loop {
+        if let Some(h) = map.get(rest) {
+            return Some(h.clone());
+        }
+        match rest.split_once('/') {
+            Some((_, tail)) if tail.contains('/') => rest = tail,
+            _ => break,
+        }
+    }
+    names.get(filename).cloned().flatten()
+}
+
+/// Parse a CHECKSUMS-style file mapping path -> hash (path as `norm_path`
+/// gives it), keeping only entries whose hash is exactly `hexlen` characters
+/// (32 for md5, 64 for sha256).
 fn parse_checksums_len(text: &str, hexlen: usize) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for line in text.lines() {
@@ -985,10 +1026,9 @@ fn parse_checksums_len(text: &str, hexlen: usize) -> HashMap<String, String> {
         if hash.len() != hexlen {
             continue;
         }
-        if let Some(fname) = path.trim().rsplit('/').next() {
-            if fname.ends_with(".txz") || fname.ends_with(".tgz") {
-                map.insert(fname.to_string(), hash.to_string());
-            }
+        let path = norm_path(path.trim());
+        if path.ends_with(".txz") || path.ends_with(".tgz") {
+            map.insert(path, hash.to_string());
         }
     }
     map
@@ -1172,7 +1212,7 @@ MD5 message digest                Filename
         std::fs::write(dir.join(CHECKSUMS), format!("{:x}  ./PACKAGES.TXT\n", <md5::Md5 as md5::Digest>::digest(old))).unwrap();
         assert!(matches!(cached_consistency(&r, &root), Some(Consistency::Mismatch { .. })));
         // The per-package map takes 128-character hashes only.
-        assert_eq!(parse_checksums_len(&ck, 128).get("foo-1-x86_64-1.txz"), Some(&h));
+        assert_eq!(parse_checksums_len(&ck, 128).get("a/foo-1-x86_64-1.txz"), Some(&h));
         assert!(parse_checksums(&ck).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1232,6 +1272,61 @@ MD5 message digest                Filename
         let cs = "d41d8cd98f00b204e9800998ecf8427e  ./a/bash-5.2.21-x86_64-3.txz\nbad\n";
         let m = parse_checksums(cs);
         assert_eq!(m.len(), 1);
+    }
+
+    #[test]
+    fn same_file_name_in_two_dirs_gets_its_own_md5() {
+        let dir = std::env::temp_dir().join(format!("slacker-samename-{}", std::process::id()));
+        let r = test_repo("slackware");
+        let sub = r.cache_subdir(&dir);
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join(PACKAGES_TXT), "\
+PACKAGE NAME:  xf86-video-dummy-0.4.1-x86_64-3.txz
+PACKAGE LOCATION:  ./slackware64/x
+
+PACKAGE NAME:  solo-1-x86_64-1.txz
+PACKAGE LOCATION:  ./elsewhere
+
+PACKAGE NAME:  twice-1-x86_64-1.txz
+PACKAGE LOCATION:  ./elsewhere
+").unwrap();
+        std::fs::write(sub.join(CHECKSUMS), "\
+11111111111111111111111111111111  ./slackware64/x/xf86-video-dummy-0.4.1-x86_64-3.txz
+22222222222222222222222222222222  ./testing/packages/xorg-server-beta/xf86-video-dummy-0.4.1-x86_64-3.txz
+33333333333333333333333333333333  ./other/solo-1-x86_64-1.txz
+44444444444444444444444444444444  ./a/twice-1-x86_64-1.txz
+55555555555555555555555555555555  ./b/twice-1-x86_64-1.txz
+").unwrap();
+        let pkgs = load_repo(&r, &dir, "x86_64").unwrap();
+        let md5 = |f: &str| pkgs.iter().find(|p| p.filename == f).unwrap().md5.clone();
+        assert_eq!(md5("xf86-video-dummy-0.4.1-x86_64-3.txz").as_deref(), Some("11111111111111111111111111111111"));
+        // Path differs but the name is listed once: taken by name, as before.
+        assert_eq!(md5("solo-1-x86_64-1.txz").as_deref(), Some("33333333333333333333333333333333"));
+        // Path differs and the name is listed twice: no md5 rather than a wrong one.
+        assert_eq!(md5("twice-1-x86_64-1.txz"), None);
+        // check-updates sees a change in the testing copy alone.
+        let a = std::fs::read_to_string(sub.join(CHECKSUMS)).unwrap();
+        assert!(!checksums_equal(&a, &a.replace("2222", "9999")));
+        // A subtree: locations from the tree's top, CHECKSUMS from below it.
+        let t = test_repo("testing");
+        let tsub = t.cache_subdir(&dir);
+        std::fs::create_dir_all(&tsub).unwrap();
+        std::fs::write(tsub.join(PACKAGES_TXT), "\
+PACKAGE NAME:  same-1-x86_64-1.txz
+PACKAGE LOCATION:  ./testing/packages/one
+
+PACKAGE NAME:  same-1-x86_64-1.txz
+PACKAGE LOCATION:  ./testing/packages/two
+").unwrap();
+        std::fs::write(tsub.join(CHECKSUMS), "\
+66666666666666666666666666666666  ./packages/one/same-1-x86_64-1.txz
+77777777777777777777777777777777  ./packages/two/same-1-x86_64-1.txz
+").unwrap();
+        let tp = load_repo(&t, &dir, "x86_64").unwrap();
+        let by_loc = |l: &str| tp.iter().find(|p| p.location.contains(l)).unwrap().md5.clone();
+        assert_eq!(by_loc("one").as_deref(), Some("66666666666666666666666666666666"));
+        assert_eq!(by_loc("two").as_deref(), Some("77777777777777777777777777777777"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

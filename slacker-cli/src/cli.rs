@@ -307,12 +307,13 @@ pub(crate) enum Cmd {
     },
     /// Add blacklist rules ("freeze"); no arg lists them.
     ///
-    /// Each argument is one rule: a glob (`*`, `?`) or a regex, a `series/`, or
-    /// `@repo PATTERN` (quote rules with spaces). Run with no argument to list
+    /// Each argument is one rule: a package name, a glob (`*`, `?`) or a regex, a
+    /// `series/`, or `@repo PATTERN` (quote rules with spaces). A package name
+    /// freezes that package only, in any version. Run with no argument to list
     /// the current frozen rules. Pins and dependency exclusions are added with
     /// `pin` and `nodep`.
     Frozen {
-        /// Rules to add: a glob or regex, a `series/`, or `@repo PATTERN`.
+        /// Rules to add: a package name, a glob or regex, a `series/`, or `@repo PATTERN`.
         #[arg(value_name = "RULE")]
         names: Vec<String>,
     },

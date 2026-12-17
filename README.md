@@ -77,6 +77,12 @@ From 0.14.6 slacker comes as four packages; pick what you need:
 How to build them, move between them, and check the minisign signatures of the
 release files: [Installation](https://forge.slackware.nl/rizitis/slacker/wiki/Installation).
 
+My public SLH-DSA key is `U0y84xSMkNdks+1lV7wi//V0p19KFUrDO++Fky4uUQP83e3aaRRVtNwP`
+Verify command example:
+`minisign -Vm slacker-cli-0.14.6-source.tar.gz -P U0y84xSMkNdks+1lV7wi//V0p19KFUrDO++Fky4uUQP83e3aaRRVtNwP`
+> Note: the `slacker-cli-0.14.6-source.tar.gz.`**minisig2** file
+> must be downloaded in the same directory next to `slacker-cli-0.14.6-source.tar.gz`
+
 ---
 
 ## Documentation
