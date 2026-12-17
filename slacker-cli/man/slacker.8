@@ -913,6 +913,9 @@ asked whether to declare it anyway. Rules already present are skipped. Before
 anything is written,
 .B frozen
 prints what each rule will freeze and asks for confirmation;
+a plain package name freezes that package only, in any version (it is written
+as an anchored rule, see
+.BR FILES );
 .B \-\-yes
 skips the prompts. Run with no argument to list the current frozen rules.
 A pin
@@ -941,7 +944,10 @@ as a literal string: special characters such as
 or
 .I /
 are compared verbatim, never interpreted as a pattern, so a partial name can
-never match a longer rule and the wrong line is never removed. Run with no
+never match a longer rule and the wrong line is never removed. A plain package
+name also removes the rule that
+.B frozen
+wrote for it, when the file has no rule written exactly as that name. Run with no
 argument to list the current frozen rules (pins and dependency exclusions are
 listed by
 .BR unpin " and " undep ).
@@ -1735,7 +1741,17 @@ matches any id containing
 .IR vlc ;
 anchor with
 .RI ^ \&...\& $
-for an exact match. The optional
+for an exact match.
+.B frozen
+does that for you: a plain package name given to it (for example
+.RB ` "frozen slacker" `)
+is written as
+.IR ^slacker\-[^\-]+\-[^\-]+\-[^\-]+$ ,
+which freezes that package only, in any version, and not
+.I slacker\-cli
+or
+.IR slacker\-flatpak .
+A plain word written in the file by hand keeps its meaning above. The optional
 .I @repo
 prefix scopes the rule, and matches either a repository
 .I name

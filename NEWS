@@ -31,6 +31,68 @@ Trusted comment: r-tz: Wed Dec  9 22:03:14 EET 2026
 
 
 
+Version Beta 0.14.7
+=====
+- Update: slacker-cli
+    - Fix bug: packages with the same file name in two directories of a tree
+      (slackware64/x and testing/packages/xorg-server-beta in -current)
+      were checked against the md5 of the other file and refused
+      ("md5 mismatch"). Checksums are now matched by path; a file name
+      listed twice is never matched by name alone.
+    - `frozen NAME` freezes that package only, in any version. A plain
+      package name (letters, digits, `.`, `_`, `+`, `-`) is written to the
+      blacklist as `^NAME-[^-]+-[^-]+-[^-]+$`, so `frozen slacker` freezes
+      slacker and no longer slacker-cli or slacker-flatpak, and `frozen gtk+`
+      no longer freezes gtk+2. `frozen "@repo NAME"` does the same for one repo.
+      `frozen` shows the rule it writes ("written as: ..."), and the frozen
+      list and the GUI Rules page show that form.
+    - `unfrozen NAME` removes the rule `frozen NAME` wrote. A line written
+      exactly as NAME is removed as before.
+    - Existing blacklists are not changed. A plain word written in the file
+      (by hand or by an older `frozen`) still matches every package whose
+      id contains it, e.g. `grub` also matches `slackware-grub-theme`.
+      To make an old line exact: `slacker unfrozen NAME` then `slacker frozen NAME`.
+      If NAME is already in the file as a plain line, `frozen NAME` says
+      "already frozen" and adds nothing.
+    - Globs (`fcitx5*`), regexes, `series/`, pins and dependency exclusions
+      are unchanged.
+
+
+---
+
+### GENERAL RELASES NOTE
+
+From version 0.14.6
+Every file comes with a minisign signature (.minisig2).
+
+#### minisign (post-quantum, needs minisign 2.0 or later from SBo)
+
+My public SLH-DSA key is `U0y84xSMkNdks+1lV7wi//V0p19KFUrDO++Fky4uUQP83e3aaRRVtNwP`
+and is also published at:
+
+- https://f003.backblazeb2.com/file/sbo-src/minisign2.pub
+- https://raw.githubusercontent.com/rizitis/my-SLH-DSA/refs/heads/main/README.md
+- https://forge.slackware.nl/rizitis/Various-patches-scripts/raw/branch/main/minisign2.pub
+- https://codeberg.org/rizitis/my_minisign2_pub_key/raw/branch/main/minisign2.pub
+
+#### Verify command example
+
+```
+minisign -Vm slacker-cli-0.14.6-source.tar.gz -P U0y84xSMkNdks+1lV7wi//V0p19KFUrDO++Fky4uUQP83e3aaRRVtNwP
+```
+
+Output will be something like:
+
+```
+Signature and comment signature verified
+Trusted comment: r-tz: Wed Dec  9 22:03:14 EET 2026
+```
+
+> **Note**: the `slacker-cli-0.14.6-source.tar.gz.minisig2` file
+> must be downloaded in the same directory next to `slacker-cli-0.14.6-source.tar.gz`
+
+
+
 Version Beta 0.14.6
 =====
 - Update: slacker-cli

@@ -1,3 +1,16 @@
+```
+
+git tag `slackerVERSION_betaX`
+
+git tag `slacker-cliVERSION` 
+git  tag `guiVERSION` 
+
+git tag `flatpakVERSION` 
+
+`git push origin --tags`
+
+```
+
 ## GENERAL RELASES NOTE
 
 From version 0.14.6
