@@ -214,7 +214,7 @@ Mostly pure logic and system integration. They know nothing about commands.
 - the proxy (`build_agent`, `proxy_for`, `no_proxy_matches`): off unless slacker.conf sets it, `env` only on request, http:// proxies only, credentials sent only in the CONNECT, and never a `Proxy-Authorization` header on a request (ureq keeps custom headers across redirects);
 - HTTP Basic credentials (`auth_for`, `with_auth`, `prefix_covers`): whole path segments only, https only (http only with the repo's `insecure` flag), so an https→http redirect drops them;
 - the size limits (`MAX_METADATA` 512 MiB, `MAX_DOWNLOAD` 8 GiB, `capped_copy`, also used for MANIFEST.bz2 decompression);
-- `file://` URLs (read straight from disk, no ureq), the User-Agent, and the timeouts.
+- `file://` URLs (read straight from disk, no ureq), the User-Agent, and the timeouts. The User-Agent (`user_agent`, 19 Dec 2026, r-tz's decision) is `slacker/VERSION (package manager; +https://forge.slackware.nl/rizitis/slacker) Slackware-RELEASE-ARCH`, so a mirror operator sees an identified package manager and its page, not a scanner; before 0.14.7 it was `slacker/VERSION (rustls) Slackware-RELEASE-ARCH`.
 A request made anywhere else would skip them, silently. The second reason is maintenance: if the HTTP library has to change, the change is one file, which matters most once slacker ships frozen in a stable Slackware release.
 
 **If `cargo audit` flags `ureq` (or one of its dependencies) in a frozen release.** Read the RUSTSEC advisory first; it names the fixed versions. Then, in this order:
