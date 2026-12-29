@@ -5,6 +5,10 @@
       +https://forge.slackware.nl/rizitis/slacker) Slackware-RELEASE-ARCH
       ```,
       so mirror logs show an identified package manager and its page.
+    - Design change `new-config --yes` now keeps your current files and leaves the .new
+      files in place for later, as the default answers of the menu do.
+      Before, it removed them.
+    - Update wiki and man pages for new-config design change.
 ---
 
 ### GENERAL RELASES NOTE

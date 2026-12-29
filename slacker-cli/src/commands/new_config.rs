@@ -413,6 +413,19 @@ fn review_one_config(nc: &newconfig::NewConfig, idx: usize, total: usize) -> Res
     Ok(())
 }
 
+/// What `--yes` does with the `.new` files that differ, after the NEWCONFIG_*
+/// rules: the installed files are always kept. In `new-config` the `.new`
+/// stay pending, as the menu's defaults ([P], then [K]) leave them, so cron,
+/// scripts and a Dockerfile `RUN ... --yes` never lose one (29 Dec 2026, r-tz's
+/// decision; before, they were removed). In upgrade-dist's config phase they
+/// are removed, as before. Returns how many were removed.
+fn answer_yes(conflicts: &[&newconfig::NewConfig], dist_mode: bool) -> usize {
+    if !dist_mode {
+        return 0;
+    }
+    conflicts.iter().filter(|nc| std::fs::remove_file(&nc.new_file).is_ok()).count()
+}
+
 /// `dist_mode` adds the "(A)ll new" bulk choice: install every `.new` and keep
 /// the previous file as `.bak`, the shape of the script in Patrick's upgrade
 /// HOWTO. It is offered only during `upgrade-dist`, where taking the target
@@ -570,16 +583,21 @@ pub(crate) fn cmd_new_config(cli: &Cli, dist_mode: bool) -> Result<Outcome, Stri
         return Ok(Outcome::Ok);
     }
 
-    // --yes: non-interactive, keep the current configs (drop the .new) — the safe
-    // default, and what the dist phase needs so it never blocks on a prompt.
+    // --yes: non-interactive, keep the current configs. See `answer_yes`.
     if cli.yes {
-        let mut n = 0usize;
-        for nc in &conflicts {
-            if std::fs::remove_file(&nc.new_file).is_ok() {
-                n += 1;
-            }
+        let removed = answer_yes(&conflicts, dist_mode);
+        if dist_mode {
+            println!("{}", ui::dim(&format!("--yes: kept current configs, removed {removed} .new file(s)")));
+        } else {
+            println!(
+                "{}",
+                ui::dim(&format!(
+                    "--yes: kept current configs, left {} .new file(s) for later",
+                    conflicts.len()
+                ))
+            );
+            println!("{}", ui::dim("    run `slacker new-config` to review them"));
         }
-        println!("{}", ui::dim(&format!("--yes: kept current configs, removed {n} .new file(s)")));
         return Ok(Outcome::Ok);
     }
 
@@ -719,6 +737,28 @@ pub(crate) fn cmd_new_config(cli: &Cli, dist_mode: bool) -> Result<Outcome, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yes_keeps_the_new_files_outside_upgrade_dist() {
+        let dir = std::env::temp_dir().join(format!("slacker-nc-yes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mk = |n: &str| {
+            let target = dir.join(n);
+            let new_file = dir.join(format!("{n}.new"));
+            std::fs::write(&target, "old\n").unwrap();
+            std::fs::write(&new_file, "new\n").unwrap();
+            newconfig::NewConfig { new_file, target }
+        };
+        let (a, b) = (mk("a.conf"), mk("b.conf"));
+        let list = vec![&a, &b];
+        assert_eq!(answer_yes(&list, false), 0);
+        assert!(a.new_file.exists() && b.new_file.exists());
+        assert_eq!(std::fs::read_to_string(&a.target).unwrap(), "old\n");
+        assert_eq!(answer_yes(&list, true), 2);
+        assert!(!a.new_file.exists() && !b.new_file.exists());
+        assert_eq!(std::fs::read_to_string(&b.target).unwrap(), "old\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn globs_are_shell_like() {
