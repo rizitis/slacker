@@ -1,6 +1,9 @@
 - Update: slacker-cli
-    - The User-Agent is now "slacker/VERSION (package manager;
-      +https://forge.slackware.nl/rizitis/slacker) Slackware-RELEASE-ARCH",
+    - The User-Agent is now:
+    ```
+    slacker/VERSION (package manager;
+      +https://forge.slackware.nl/rizitis/slacker) Slackware-RELEASE-ARCH
+      ```,
       so mirror logs show an identified package manager and its page.
 ---
 
