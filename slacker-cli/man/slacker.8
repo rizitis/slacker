@@ -1296,6 +1296,29 @@ or
 .IR _slackNN );
 a bare word is matched as a name.
 .PP
+A
+.B =
+at the end of a name
+.RI ( name= ", " repo:name= )
+means exactly that package: never a part of another name, never a series. For
+example
+.I wayland
+also matches egl\-wayland, while
+.I wayland=
+matches wayland only. With
+.B \-\-yes
+every match of a plain name is taken without asking, so scripts should use this
+form. If there is no package of that name, nothing is done and the command
+fails. Priorities, pins and the blacklist apply as usual.
+.PP
+For
+.BR remove ,
+.I repo:name
+takes only installed packages that came from that repo, told as for
+.I @repo
+below; a name installed from another source, or an unknown repo, is an error
+and nothing is removed.
+.PP
 Two explicit set selectors are also accepted (the @ is required, so a bare word
 is never treated as a repo):
 .TP

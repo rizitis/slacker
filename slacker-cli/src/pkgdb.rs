@@ -385,6 +385,8 @@ impl PkgDb {
         }
 
         let (pinned, term) = split_pin(pattern);
+        // `name=`: that package name and nothing else, never a series.
+        let (term, exact) = split_exact(term);
         // `k/`, `kde/`: that series and nothing else, never a name search.
         let (term, series_only) = match term.strip_suffix('/') {
             Some(t) => (t, true),
@@ -393,7 +395,7 @@ impl PkgDb {
         if term.is_empty() {
             return Vec::new();
         }
-        let is_series = series_only || self.is_real_series(term);
+        let is_series = !exact && (series_only || self.is_real_series(term));
 
         let mut winners: HashMap<&str, &AvailPkg> = HashMap::new();
         for p in &self.all {
@@ -419,7 +421,7 @@ impl PkgDb {
             let hit = if is_series {
                 p.series == term
             } else {
-                p.id.name == term || p.id.name.contains(term)
+                name_matches(&p.id.name, term, exact)
             };
             if !hit {
                 continue;
@@ -465,6 +467,7 @@ impl PkgDb {
             return Vec::new();
         }
         // Read the pattern exactly as match_pattern does.
+        let (pattern, exact) = split_exact(pattern);
         let (pattern, series_only) = match pattern.strip_suffix('/') {
             Some(t) => (t, true),
             None => (pattern, false),
@@ -472,7 +475,7 @@ impl PkgDb {
         if pattern.is_empty() {
             return Vec::new();
         }
-        let is_series = series_only || self.is_real_series(pattern);
+        let is_series = !exact && (series_only || self.is_real_series(pattern));
         let mut out = Vec::new();
         for inst in installed {
             let Some(pin) = self.pins.get(&inst.name) else {
@@ -481,7 +484,7 @@ impl PkgDb {
             let name_hit = if is_series {
                 self.series_of(&inst.name) == Some(pattern)
             } else {
-                inst.name == pattern || inst.name.contains(pattern)
+                name_matches(&inst.name, pattern, exact)
             };
             if !name_hit {
                 continue;
@@ -769,6 +772,21 @@ fn split_pin(query: &str) -> (Option<&str>, &str) {
     }
 }
 
+/// `name=` -> (`name`, true): exactly that package name. The `=` goes last, as
+/// the `/` of a series does: zsh replaces a word that begins with `=`.
+pub(crate) fn split_exact(term: &str) -> (&str, bool) {
+    match term.strip_suffix('=') {
+        Some(t) => (t, true),
+        None => (term, false),
+    }
+}
+
+/// Does a package name match a PATTERN's term: the whole name, or (without
+/// `exact`) any part of it?
+pub(crate) fn name_matches(name: &str, term: &str, exact: bool) -> bool {
+    name == term || (!exact && name.contains(term))
+}
+
 #[cfg(test)]
 impl PkgDb {
     /// Build a PkgDb from explicit parts, for cross-module tests (e.g. `collect`
@@ -1037,6 +1055,37 @@ mod upgrade_tests {
         d.pins.insert("vlc".into(), "nosuch".into());
         assert!(d.resolve("vlc").is_none());
         assert!(d.upgrades_for(&installed, &[]).0.is_empty());
+    }
+
+    #[test]
+    fn a_trailing_equals_sign_takes_only_that_name() {
+        let pkgs = vec![
+            avail("wayland-1.26.0-x86_64-2", "slackware"),
+            avail("wayland-1.27.0-x86_64-1", "testing"),
+            avail("egl-wayland-1.1.24-x86_64-1", "slackware"),
+        ];
+        let mut d = db(pkgs, &[("slackware", 100), ("testing", 85)], Some(100));
+        let got = |d: &PkgDb, p: &str| -> Vec<String> {
+            d.match_pattern(p).iter().map(|p| format!("{}@{}", p.id.name, p.repo)).collect()
+        };
+        assert_eq!(got(&d, "wayland"), vec!["egl-wayland@slackware", "wayland@slackware"]);
+        assert_eq!(got(&d, "wayland="), vec!["wayland@slackware"]); // priority
+        assert_eq!(got(&d, "testing:wayland="), vec!["wayland@testing"]);
+        assert!(got(&d, "testing:egl-wayland=").is_empty());
+        assert!(got(&d, "wayl=").is_empty()); // never falls back to a part of a name
+        assert!(got(&d, "=").is_empty());
+        // A pin on the name still decides the repo.
+        d.pins.insert("wayland".into(), "testing".into());
+        assert_eq!(got(&d, "wayland="), vec!["wayland@testing"]);
+        // pin_excluded reads the pattern the same way.
+        d.pins.insert("wayland".into(), "gone".into());
+        d.pins.insert("egl-wayland".into(), "gone".into());
+        let inst = vec![
+            PkgId::parse("wayland-1.26.0-x86_64-2").unwrap(),
+            PkgId::parse("egl-wayland-1.1.24-x86_64-1").unwrap(),
+        ];
+        assert_eq!(d.pin_excluded("wayland", &inst).len(), 2);
+        assert_eq!(d.pin_excluded("wayland=", &inst), vec![("wayland".to_string(), "gone".to_string())]);
     }
 
     #[test]
@@ -1610,6 +1659,14 @@ mod series_match_tests {
         assert_eq!(out.len(), 1); // one winner per name
         assert_eq!(out[0].id.name, "ffmpeg");
         assert_eq!(out[0].repo, "slackware"); // 100 beats alienbob 10
+    }
+
+    #[test]
+    fn a_trailing_equals_sign_is_never_a_series() {
+        let db = fx();
+        assert!(!db.match_pattern("l").is_empty());
+        assert!(db.match_pattern("l=").is_empty());
+        assert_eq!(db.match_pattern("ffmpeg=").len(), 1);
     }
 
     #[test]

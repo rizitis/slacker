@@ -2944,9 +2944,43 @@ fn at_prefix_hint(cfg: &Config, name: &str) -> String {
     }
 }
 
+/// Check the form of an exact name, `name=` or `repo:name=`. A `=` in the wrong
+/// place is an error that shows the right form; it is never guessed. Needs no
+/// package data, so `remove` calls it on its own.
+fn validate_exact(pattern: &str) -> Result<(), String> {
+    const FORM: &str = "for exactly one package name write NAME= or repo:NAME=";
+    if !pattern.contains('=') {
+        return Ok(());
+    }
+    if pattern.starts_with('@') {
+        if pattern.ends_with('=') {
+            return Err(format!("'{pattern}': @repo and @_tag take no '='\n{FORM}"));
+        }
+        return Ok(());
+    }
+    let (repo, term) = match pattern.split_once(':') {
+        Some((r, n)) => (Some(r), n),
+        None => (None, pattern),
+    };
+    let lead = term.starts_with('=') || repo.is_some_and(|r| r.starts_with('='));
+    let name = term.trim_matches(['=', '/']);
+    if name.is_empty() {
+        return Err(format!("'{pattern}': no package name\n{FORM}"));
+    }
+    if term.ends_with("/=") || term.ends_with("=/") {
+        return Err(format!("'{pattern}': a series takes no '='\n{FORM}"));
+    }
+    if lead || term.ends_with("==") {
+        let repo = repo.map(|r| format!("{}:", r.trim_start_matches('='))).unwrap_or_default();
+        return Err(format!("'{pattern}': the '=' goes once, after the name: {repo}{name}="));
+    }
+    Ok(())
+}
+
 /// Validate an `@repo` / `@_tag` selector. Returns a helpful error if it names
 /// neither a known repo nor a build tag actually in use.
 fn validate_selector(db: &PkgDb, pattern: &str) -> Result<(), String> {
+    validate_exact(pattern)?;
     let Some(rest) = pattern.strip_prefix('@') else {
         return Ok(());
     };
@@ -3008,7 +3042,7 @@ fn reject_mixed_selectors(db: &PkgDb, patterns: &[String]) -> Result<(), String>
     let hint = ats.iter().find_map(|at| {
         let repo_ = at.trim_start_matches('@');
         db.is_repo(repo_)
-            .then(|| db.candidates(first).iter().any(|c| c.repo == repo_).then(|| format!("{repo_}:{first}")))
+            .then(|| db.candidates(pkgdb::split_exact(first).0).iter().any(|c| c.repo == repo_).then(|| format!("{repo_}:{first}")))
             .flatten()
     });
     if let Some(pin) = hint {
@@ -4565,6 +4599,26 @@ mod collect_tests {
     }
 
     #[test]
+    fn an_equals_sign_in_the_wrong_place_is_an_error() {
+        for ok in ["vlc", "vlc=", "alienbob:vlc=", "gtk+3=", "k/", "@slackware", "a=b"] {
+            assert!(validate_exact(ok).is_ok(), "{ok}");
+        }
+        for bad in ["=", "==", "alienbob:=", "k/=", "k=/", "alienbob:k/=", "@slackware="] {
+            assert!(validate_exact(bad).is_err(), "{bad}");
+        }
+        for (typed, right) in [
+            ("=vlc", "vlc="),
+            ("=vlc=", "vlc="),
+            ("vlc==", "vlc="),
+            ("alienbob:=vlc", "alienbob:vlc="),
+            ("=alienbob:vlc", "alienbob:vlc="),
+        ] {
+            let e = validate_exact(typed).unwrap_err();
+            assert!(e.ends_with(&format!(": {right}")), "{typed}: {e}");
+        }
+    }
+
+    #[test]
     fn a_miss_that_names_a_repo_or_tag_says_so_instead_of_guessing_a_package() {
         let d = fixture();
         // A repo name typed as a package (a dropped ':' in `download fontforge
@@ -4574,6 +4628,9 @@ mod collect_tests {
         assert!(h.contains("is a repo"), "{h}");
         assert!(h.contains("slackware:<package>"), "{h}");
         assert!(h.contains("@slackware"), "{h}");
+
+        let h = selector_miss_hint(&d, "slackware=").expect("also as an exact name");
+        assert!(h.contains("slackware:<package>"), "{h}");
 
         // An ordinary typo is left to the existing closest-name help.
         assert!(selector_miss_hint(&d, "vlcc").is_none());

@@ -1,3 +1,11 @@
+- Update: slacker-cli
+    - New: `NAME=` (or `repo:NAME=`) means exactly that package in install,
+      upgrade, reinstall, remove and download. A plain NAME still matches every
+      name that contains it, and --yes takes all of them, so use `NAME=` in scripts.
+    - Fix: `remove repo:NAME` ignored the repo. Now it removes only packages
+      that came from that repo; an unknown repo is an error.
+---
+
 ### GENERAL RELASES NOTE
 
 From version 0.14.6

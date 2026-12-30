@@ -126,12 +126,12 @@ pub(crate) enum Cmd {
     Status,
     /// Install new packages (refuses already-installed ones).
     Install {
-        /// Package names or patterns: a name, part of a name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)).
+        /// Package names or patterns: a name, part of a name, `name=` for exactly that name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)).
         patterns: Vec<String>,
     },
     /// Upgrade installed packages to the newest available revision.
     Upgrade {
-        /// Package names or patterns: a name, part of a name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)).
+        /// Package names or patterns: a name, part of a name, `name=` for exactly that name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)).
         patterns: Vec<String>,
     },
     /// Reinstall installed packages with the version the repo offers now.
@@ -139,12 +139,12 @@ pub(crate) enum Cmd {
     /// The repo's version and build may differ from the installed one; the
     /// plan then shows it as old -> new, and asks before anything changes.
     Reinstall {
-        /// Package names or patterns: a name, part of a name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)).
+        /// Package names or patterns: a name, part of a name, `name=` for exactly that name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)).
         patterns: Vec<String>,
     },
     /// Remove installed packages.
     Remove {
-        /// Package names or patterns: a name, part of a name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)). A series is taken only as `series/`.
+        /// Package names or patterns: a name, part of a name, `name=` for exactly that name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)). A series is taken only as `series/`.
         patterns: Vec<String>,
     },
     /// Revert an official package to a previous -current version (rollback).
@@ -184,7 +184,7 @@ pub(crate) enum Cmd {
     ///
     /// Saved to the cache by default, or to a directory given with -o/--output.
     Download {
-        /// Package names or patterns: a name, part of a name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)).
+        /// Package names or patterns: a name, part of a name, `name=` for exactly that name, a series, `repo:name`, `@repo` or `@_tag` (see PATTERNS in slacker(8)).
         patterns: Vec<String>,
         /// Directory to save into (default: the slacker package cache).
         #[arg(short, long)]

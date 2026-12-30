@@ -3,14 +3,14 @@
 use crate::cli::Cli;
 use crate::commands::new_config::{cmd_new_config, preset_key};
 use crate::config::{Config, NewConfigAfter};
-use crate::pkgdb::PkgDb;
+use crate::pkgdb::{name_matches, split_exact, PkgDb};
 use crate::{
     at_prefix_hint, bl_installed, closest, collect, confirm, confirm_conflicts, detect_conflicts,
     execute_plan, expand_with_deps, guard_shell_expansion, hilite_keys,
     hint_freeze_pin, in_graphical_session, installed_source_label, is_foundational,
     note_optional_suggests, parallel_fetch, parse_selection, print_plan, print_table,
     priority_display, reject_mixed_selectors, report_batch_failures, report_conflicts,
-    report_pinned_in_plan, show_plan, summarize_outcomes, validate_selector, DlItem, InstallAction,
+    report_pinned_in_plan, show_plan, summarize_outcomes, validate_exact, validate_selector, DlItem, InstallAction,
     Outcome, PlanItem, PlanRow,
 };
 use crate::{banner, config, newconfig, pkg, repo, system, ui};
@@ -391,6 +391,7 @@ pub(crate) fn selector_miss_hint(db: &PkgDb, miss: &str) -> Option<String> {
     if miss.starts_with('@') || miss.contains(':') {
         return None;
     }
+    let miss = split_exact(miss).0;
     if db.is_repo(miss) {
         return Some(format!(
             "it is a repo, not a package; for one package from it use \
@@ -434,8 +435,10 @@ fn report_pkg_misses(db: &PkgDb, misses: &[String]) {
             Some((r, n)) => (Some(r), n),
             None => (None, m.as_str()),
         };
+        let (name, exact) = split_exact(name);
         let mut msg = format!("no match for '{m}'");
-        if let Some(s) = closest(name, db.available_names()) {
+        if let Some(s) = closest(name, db.available_names()).filter(|s| !exact || s != name) {
+            let s = if exact { format!("{s}=") } else { s };
             let suggestion = pin.map_or_else(|| s.clone(), |r| format!("{r}:{s}"));
             msg.push_str(&format!(" — did you mean '{suggestion}'?"));
         }
@@ -458,13 +461,15 @@ fn report_installed_misses(db: &PkgDb, installed: &[pkg::PkgId], misses: &[Strin
             eprintln!("'{m}' is not installed — did you mean '{fixed}'?");
             continue;
         }
-        let name = m.rsplit(':').next().unwrap_or(m); // strip any repo: pin
+        let typed = m.rsplit(':').next().unwrap_or(m); // strip any repo: pin
+        let (name, exact) = split_exact(typed);
         if !db.candidates(name).is_empty() {
-            eprintln!("'{m}' is not installed — install it first with `slacker install {name}`");
+            eprintln!("'{m}' is not installed — install it first with `slacker install {typed}`");
         } else {
             let mut msg = format!("'{m}' is not installed");
             if let Some(s) = closest(name, installed.iter().map(|p| p.name.as_str())) {
-                msg.push_str(&format!(" — did you mean '{s}'?"));
+                let eq = if exact { "=" } else { "" };
+                msg.push_str(&format!(" — did you mean '{s}{eq}'?"));
             }
             eprintln!("{msg}");
         }
@@ -837,15 +842,28 @@ fn series_selector(pat: &str) -> Option<&str> {
     (!set.is_empty() && !set.contains(['/', ':', '@'])).then_some(set)
 }
 
+/// The repo an installed package came from, as list-repos counts it: a tagless
+/// build is the official repo's, any other goes by `repo_for_installed`.
+fn source_repo<'a>(official: Option<&'a str>, db: &'a PkgDb, inst: &pkg::PkgId) -> Option<&'a str> {
+    if inst.build_tag().is_empty() {
+        official
+    } else {
+        db.repo_for_installed(inst)
+    }
+}
+
 pub(crate) fn cmd_remove(cli: &Cli, cfg: &Config, patterns: &[String]) -> Result<Outcome, String> {
+    for pat in patterns {
+        validate_exact(pat)?;
+    }
     let installed = system::installed_packages(&cfg.pkg_db_dir)?;
-    // Load the package DB if an @repo/@tag or a `set/` selector is used (needs
-    // it to map a repo to the build tags its packages carry, or a package to its
+    // Load the package DB if an @repo/@tag, `repo:name` or a `set/` selector is
+    // used (needs it to tell which repo a package came from, or a package's
     // series), or if a freeze rule needs it:
     // a series (`a/`) or `@repo` rule matches an installed package only through
     // the repos' PACKAGE LOCATION / tags. There a repo without package data is
     // skipped with a note.
-    let db = if patterns.iter().any(|p| p.starts_with('@') || series_selector(p).is_some()) {
+    let db = if patterns.iter().any(|p| p.starts_with('@') || p.contains(':') || series_selector(p).is_some()) {
         Some(PkgDb::load(cfg)?)
     } else if cfg.blacklist.iter().any(|r| r.needs_package_lists()) {
         let (db, missing) = PkgDb::load_available(cfg);
@@ -887,12 +905,7 @@ pub(crate) fn cmd_remove(cli: &Cli, cfg: &Config, patterns: &[String]) -> Result
                 if !is_repo {
                     return inst.build_tag() == rest;
                 }
-                let src = if inst.build_tag().is_empty() {
-                    cfg.official_repo_name()
-                } else {
-                    db.repo_for_installed(inst)
-                };
-                src == Some(rest)
+                source_repo(cfg.official_repo_name(), db, inst) == Some(rest)
             };
             for inst in &installed {
                 if from_here(inst) && seen.insert(inst.name.clone()) {
@@ -924,11 +937,39 @@ pub(crate) fn cmd_remove(cli: &Cli, cfg: &Config, patterns: &[String]) -> Result
             }
             continue;
         }
-        // plain name / substring match against installed names
-        let term = pat.split_once(':').map(|x| x.1).unwrap_or(pat);
+        // plain name / substring match against installed names; `name=` is the
+        // whole name. `repo:name` takes only what came from that repo, told as
+        // for `@repo` above (until 30 Dec 2026 the `repo:` was dropped).
+        let (repo, term) = match pat.split_once(':') {
+            Some((r, n)) => (Some(r), n),
+            None => (None, pat.as_str()),
+        };
+        let (term, exact) = split_exact(term);
+        if let (Some(r), Some(db)) = (repo, db.as_ref()) {
+            if !db.is_repo(r) {
+                miss_pats.push(pat.clone());
+                let mut msg = format!("'{pat}': unknown repo '{r}'");
+                if let Some(fixed) = fix_pin_repo(db, pat) {
+                    msg.push_str(&format!(" — did you mean '{fixed}'?"));
+                }
+                misses.push(msg);
+                continue;
+            }
+        }
         let mut hit = false;
+        let mut elsewhere: Vec<String> = Vec::new(); // the name matched, the repo did not
         for inst in &installed {
-            if inst.name == term || inst.name.contains(term) {
+            if name_matches(&inst.name, term, exact) {
+                if let (Some(r), Some(db)) = (repo, db.as_ref()) {
+                    let src = source_repo(cfg.official_repo_name(), db, inst);
+                    if src != Some(r) {
+                        elsewhere.push(match src {
+                            Some(s) => format!("{} is from {s}", inst.name),
+                            None => format!("{} is from no configured repo", inst.name),
+                        });
+                        continue;
+                    }
+                }
                 hit = true;
                 if !seen.insert(inst.name.clone()) {
                     continue;
@@ -945,8 +986,16 @@ pub(crate) fn cmd_remove(cli: &Cli, cfg: &Config, patterns: &[String]) -> Result
         if !hit {
             miss_pats.push(pat.clone());
             let mut msg = format!("'{pat}' is not installed");
-            if let Some(s) = closest(term, installed.iter().map(|p| p.name.as_str())) {
-                msg.push_str(&format!(" — did you mean '{s}'?"));
+            if !elsewhere.is_empty() {
+                let more = elsewhere.len().saturating_sub(3);
+                elsewhere.truncate(3);
+                msg.push_str(&format!(" — {}", elsewhere.join(", ")));
+                if more > 0 {
+                    msg.push_str(&format!(", +{more} more"));
+                }
+            } else if let Some(s) = closest(term, installed.iter().map(|p| p.name.as_str())) {
+                let eq = if exact { "=" } else { "" };
+                msg.push_str(&format!(" — did you mean '{s}{eq}'?"));
             }
             misses.push(msg);
         }
