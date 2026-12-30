@@ -844,7 +844,13 @@ by default and may be overridden with the
 .B SLACKER_MERGE
 environment variable. With
 .B \-\-yes
-the current configs are kept and the \fI.new\fR files removed, non-interactively.
+the current configs are kept and the \fI.new\fR files are left in place for
+later, non-interactively, as the default answers of the menu leave them; run
+new-config again to review them. During
+.B upgrade-dist
+with
+.B \-\-yes
+the \fI.new\fR files that differ are removed instead.
 Files named in
 .BR NEWCONFIG_OVERWRITE ", " NEWCONFIG_REMOVE " or " NEWCONFIG_KEEP
 in

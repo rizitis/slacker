@@ -31,15 +31,22 @@ fn slackware_release() -> &'static str {
     })
 }
 
+/// The project's page, named in the User-Agent.
+const PROJECT_URL: &str = "https://forge.slackware.nl/rizitis/slacker";
+
 /// Identifying User-Agent, in the spirit of zypper's `ZYpp x.y (curl a.b)
-/// openSUSE-Leap-15.2-x86_64`: it names the tool, version, TLS backend, the
-/// distribution+release and the architecture, so a mirror operator can
-/// recognise slacker as a legitimate package manager (and whitelist it) rather
-/// than an anonymous scraper. Honest identification, never browser spoofing.
+/// openSUSE-Leap-15.2-x86_64`: it names the tool and version, says it is a
+/// package manager with the project's page after `+` (the usual form for a
+/// tool's information page), then the distribution+release and the
+/// architecture, so a mirror operator can recognise slacker as a legitimate
+/// package manager (and whitelist it) rather than an anonymous scraper.
+/// `slacker/VERSION` stays first, so a rule on that prefix keeps matching.
+/// Honest identification, never browser spoofing.
 fn user_agent() -> String {
     format!(
-        "slacker/{} (rustls) Slackware-{}-{}",
+        "slacker/{} (package manager; +{}) Slackware-{}-{}",
         env!("CARGO_PKG_VERSION"),
+        PROJECT_URL,
         slackware_release(),
         std::env::consts::ARCH,
     )
@@ -933,5 +940,13 @@ mod tests {
     fn tls_handshake_works() {
         let bytes = get_bytes("https://raw.githubusercontent.com/rust-lang/rust/master/README.md");
         assert!(bytes.is_ok(), "TLS fetch failed: {:?}", bytes.err());
+    }
+
+    #[test]
+    fn user_agent_names_the_tool_and_its_page() {
+        let ua = user_agent();
+        assert!(ua.starts_with(&format!("slacker/{} (package manager; +https://forge.slackware.nl/rizitis/slacker) Slackware-", env!("CARGO_PKG_VERSION"))), "{ua}");
+        assert!(ua.ends_with(std::env::consts::ARCH), "{ua}");
+        assert!(!ua.contains("rustls"), "{ua}");
     }
 }
