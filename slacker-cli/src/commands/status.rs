@@ -3,7 +3,7 @@
 use crate::config::Config;
 use crate::pkgdb::PkgDb;
 use crate::{
-    arch_family, bl_installed, current_uid, humanize_lag, migrate_state,
+    arch_family, bl_installed, current_uid, humanize_lag, installed_from, migrate_state,
     osuosl_tree_prefix, parse_packages_date, repo_release_token, system_release,
     unverified_repo_names, warn_unverified_repos, Outcome, FRESHNESS_TIMEOUT_SECS,
 };
@@ -55,11 +55,8 @@ fn attribute_tags(
     let mut per_tag: HashMap<String, usize> = HashMap::new();
     for p in installed {
         let tag = p.build_tag();
-        let repo = if tag.is_empty() {
-            official_repo.map(|s| s.to_string())
-        } else {
-            resolve_repo(p)
-        };
+        let repo = resolve_repo(p)
+            .or_else(|| official_repo.filter(|_| tag.is_empty()).map(|s| s.to_string()));
         if let Some(r) = repo {
             *per_repo.entry(r).or_default() += 1;
         } else if tag.is_empty() {
@@ -89,7 +86,7 @@ fn installed_attribution(
         Some(db) => attribute_tags(
             cfg.official_repo_name(),
             &cfg.tag_priorities,
-            |p| db.repo_for_installed(p).map(|s| s.to_string()),
+            |p| installed_from(cfg, Some(db), p).map(|s| s.to_string()),
             installed,
         ),
         None => (HashMap::new(), HashMap::new(), HashMap::new()),

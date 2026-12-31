@@ -19,11 +19,12 @@
 use crate::pkg::PkgId;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One physical record on disk: a package installed at `installed_at`, possibly
 /// later departed (removed or upgraded away).
 struct RawRecord {
+    record: PathBuf,
     pkg: PkgId,
     installed_at: i64,
     departure: Option<Departure>,
@@ -40,6 +41,9 @@ pub struct Event {
     pub when: i64,
     pub pkg: PkgId,
     pub kind: EventKind,
+    /// The pkgtools record of the build the event is about: for an upgrade the
+    /// new one, when it is known.
+    pub record: PathBuf,
 }
 
 pub enum EventKind {
@@ -117,15 +121,18 @@ pub fn collect(adm_dir: &Path) -> Timeline {
         }
         if let Some(pkg) = PkgId::parse(fname) {
             current.push((pkg.clone(), mtime));
-            records.push(RawRecord { pkg, installed_at: mtime, departure: None });
+            let record = adm_dir.join("packages").join(fname);
+            records.push(RawRecord { record, pkg, installed_at: mtime, departure: None });
         }
     });
 
     // Departed (removed or upgraded away).
     for_each_entry(&adm_dir.join("removed_packages"), |fname, mtime, ctime| {
+        let record = adm_dir.join("removed_packages").join(fname);
         if let Some((base, when)) = parse_upgraded_suffix(fname) {
             if let Some(pkg) = PkgId::parse(base) {
                 records.push(RawRecord {
+                    record,
                     pkg,
                     installed_at: mtime,
                     departure: Some(Departure::Upgraded(ctime)),
@@ -134,6 +141,7 @@ pub fn collect(adm_dir: &Path) -> Timeline {
             }
         } else if let Some(pkg) = PkgId::parse(fname) {
             records.push(RawRecord {
+                record,
                 pkg,
                 installed_at: mtime,
                 departure: Some(Departure::Removed(ctime)),
@@ -207,18 +215,20 @@ fn build_events(records: Vec<RawRecord>) -> Vec<Event> {
             when: records[i].installed_at,
             pkg: records[i].pkg.clone(),
             kind: EventKind::Installed { reinstall },
+            record: records[i].record.clone(),
         });
     }
     // Removals.
     for r in &records {
         if let Some(Departure::Removed(t)) = r.departure {
-            events.push(Event { when: t, pkg: r.pkg.clone(), kind: EventKind::Removed });
+            events.push(Event { when: t, pkg: r.pkg.clone(), kind: EventKind::Removed, record: r.record.clone() });
         }
     }
     // Upgrades.
     for (oldi, newi, t) in upgrades {
         let to = newi.map(|j| records[j].pkg.clone());
-        events.push(Event { when: t, pkg: records[oldi].pkg.clone(), kind: EventKind::Upgraded { to } });
+        let record = records[newi.unwrap_or(oldi)].record.clone();
+        events.push(Event { when: t, pkg: records[oldi].pkg.clone(), kind: EventKind::Upgraded { to }, record });
     }
 
     events.sort_by(|a, b| b.when.cmp(&a.when));
@@ -328,11 +338,11 @@ mod tests {
         // The real sample: install -> remove -> reinstall -> upgrade -> remove.
         let t = |hms: &str| to_naive_epoch_str(hms);
         let records = vec![
-            RawRecord { pkg: pid("DownTube-15.0-x86_64-1_SBo"), installed_at: t("2026-03-16,23:18:00"),
+            RawRecord { record: PathBuf::new(), pkg: pid("DownTube-15.0-x86_64-1_SBo"), installed_at: t("2026-03-16,23:18:00"),
                 departure: Some(Departure::Removed(t("2026-03-16,23:20:00"))) },
-            RawRecord { pkg: pid("DownTube-15.0-x86_64-1_SBo"), installed_at: t("2026-03-16,23:23:00"),
+            RawRecord { record: PathBuf::new(), pkg: pid("DownTube-15.0-x86_64-1_SBo"), installed_at: t("2026-03-16,23:23:00"),
                 departure: Some(Departure::Upgraded(t("2026-06-07,23:01:29"))) },
-            RawRecord { pkg: pid("DownTube-15.0-x86_64-2_SBo"), installed_at: t("2026-06-07,23:01:29"),
+            RawRecord { record: PathBuf::new(), pkg: pid("DownTube-15.0-x86_64-2_SBo"), installed_at: t("2026-06-07,23:01:29"),
                 departure: Some(Departure::Removed(t("2026-06-07,23:05:00"))) },
         ];
         let ev = build_events(records);
@@ -357,13 +367,13 @@ mod tests {
         // must resolve to 30.2-4 (not "?"), and the same-version steps pair
         // 30.2-4 -> 30.2-4 (rendered as reinstalls), with no orphans.
         let records = vec![
-            RawRecord { pkg: pid("emacs-30.2-x86_64-3"), installed_at: 1000,
+            RawRecord { record: PathBuf::new(), pkg: pid("emacs-30.2-x86_64-3"), installed_at: 1000,
                 departure: Some(Departure::Upgraded(2000)) },
-            RawRecord { pkg: pid("emacs-30.2-x86_64-4"), installed_at: 2000,
+            RawRecord { record: PathBuf::new(), pkg: pid("emacs-30.2-x86_64-4"), installed_at: 2000,
                 departure: Some(Departure::Upgraded(3000)) },
-            RawRecord { pkg: pid("emacs-30.2-x86_64-4"), installed_at: 3000,
+            RawRecord { record: PathBuf::new(), pkg: pid("emacs-30.2-x86_64-4"), installed_at: 3000,
                 departure: Some(Departure::Upgraded(4000)) },
-            RawRecord { pkg: pid("emacs-30.2-x86_64-4"), installed_at: 4000, departure: None },
+            RawRecord { record: PathBuf::new(), pkg: pid("emacs-30.2-x86_64-4"), installed_at: 4000, departure: None },
         ];
         let ev = build_events(records);
         let lines: Vec<&str> = ev.iter().map(describe).collect();
@@ -386,9 +396,9 @@ mod tests {
         // removed_packages name collision (only a much-later 30.2-4 survives).
         // The upgrade must read "30.2-3 -> 30.2-4", never "-> ?".
         let records = vec![
-            RawRecord { pkg: pid("emacs-30.2-x86_64-3"), installed_at: 1000,
+            RawRecord { record: PathBuf::new(), pkg: pid("emacs-30.2-x86_64-3"), installed_at: 1000,
                 departure: Some(Departure::Upgraded(2000)) },
-            RawRecord { pkg: pid("emacs-30.2-x86_64-4"), installed_at: 9_000_000,
+            RawRecord { record: PathBuf::new(), pkg: pid("emacs-30.2-x86_64-4"), installed_at: 9_000_000,
                 departure: Some(Departure::Removed(9_000_100)) },
         ];
         let ev = build_events(records);

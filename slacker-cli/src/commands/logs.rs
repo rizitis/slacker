@@ -2,7 +2,7 @@
 
 use crate::config::Config;
 use crate::pkgdb::PkgDb;
-use crate::Outcome;
+use crate::{record_source, Outcome};
 use crate::{changelog, history, pkg, repo, ui};
 use std::io::Write;
 
@@ -52,16 +52,15 @@ pub(crate) fn cmd_show_changelog(cfg: &Config, repo_name: Option<&str>) -> Resul
     Ok(Outcome::Ok)
 }
 
-/// Source label for a single package id, mirroring installed-attribution
-/// precedence: official (empty tag) -> repo it came from (`repo_for_installed`)
-/// -> declared tag-rule name -> the raw tag itself.
-fn source_of(cfg: &Config, db: &PkgDb, pkg: &pkg::PkgId) -> String {
+/// Source label of the package of one pkgtools record: the repo it came from
+/// (`record_source`) -> declared tag-rule name -> the raw tag itself.
+fn source_of(cfg: &Config, db: &PkgDb, record: &std::path::Path, pkg: &pkg::PkgId) -> String {
+    if let Some(r) = record_source(cfg, Some(db), record, pkg) {
+        return r.to_string();
+    }
     let tag = pkg.build_tag();
     if tag.is_empty() {
-        return cfg.official_repo_name().unwrap_or("official").to_string();
-    }
-    if let Some(r) = db.repo_for_installed(pkg) {
-        return r.to_string();
+        return "official".to_string();
     }
     if let Some(tp) = cfg.tag_priorities.iter().find(|tp| tp.tag == tag) {
         return tp.name.clone();
@@ -91,6 +90,7 @@ pub(crate) fn cmd_history(
                 when: *when,
                 pkg: pkg.clone(),
                 kind: history::EventKind::Installed { reinstall: false },
+                record: cfg.adm_dir.join("packages").join(pkg.tag()),
             })
             .collect()
     } else {
@@ -189,7 +189,7 @@ fn render_history(
         out.push_str(&format!(
             "{date}  {sym} {label:<11}  {name}  {detail}  {src}\n",
             name = ui::white(&format!("{:<wn$}", e.pkg.name)),
-            src = ui::dim(&format!("[{}]", source_of(cfg, db, src_pkg))),
+            src = ui::dim(&format!("[{}]", source_of(cfg, db, &e.record, src_pkg))),
         ));
     }
     out

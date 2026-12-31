@@ -2,7 +2,7 @@
 
 use crate::config::Config;
 use crate::pkgdb::PkgDb;
-use crate::{bl_installed, closest, installed_source_label, Outcome};
+use crate::{bl_installed, closest, installed_source_label, repo_of_package_path, Outcome};
 use crate::{manifest, pkg, repo, system, ui};
 use std::collections::HashSet;
 
@@ -113,7 +113,7 @@ pub(crate) fn cmd_search(cfg: &Config, term: &str, partial: bool) -> Result<Outc
     let rows = search_rows(&db, &installed, term, partial);
     if !rows.is_empty() {
         for row in &rows {
-            print_search_row(&db, &installed, row);
+            print_search_row(cfg, &db, &installed, row);
         }
         return Ok(Outcome::Ok);
     }
@@ -176,7 +176,7 @@ pub(crate) fn cmd_search(cfg: &Config, term: &str, partial: bool) -> Result<Outc
 }
 
 /// Print one line of `search` output.
-fn print_search_row(db: &PkgDb, installed: &[pkg::PkgId], row: &SearchRow) {
+fn print_search_row(cfg: &Config, db: &PkgDb, installed: &[pkg::PkgId], row: &SearchRow) {
     let p = match row {
         SearchRow::Offered(p) => *p,
         SearchRow::InstalledOnly(i) => {
@@ -199,12 +199,20 @@ fn print_search_row(db: &PkgDb, installed: &[pkg::PkgId], row: &SearchRow) {
     let inst = system::installed_by_name(installed, &p.id.name);
     let cands = db.candidates(&p.id.name);
     let shown = search_display(inst, &cands);
+    // The repo slacker installed it from, when the pkgtools record says so.
+    let from = inst.and_then(|i| {
+        let l = system::record_location(&cfg.pkg_db_dir.join(i.tag()))?;
+        repo_of_package_path(cfg, &l)
+    });
 
     // Source label, name and version, taken from whichever of the three the
     // line is really about. An installed package always shows its installed
     // version: the matching candidate only names the repo, and may already be
     // newer (after `update`, before the upgrade).
     let (label, name, version) = match (shown, inst) {
+        (_, Some(i)) if from.is_some() => {
+            (from.unwrap_or_default().to_string(), i.name.as_str(), i.version.as_str())
+        }
         (Some(c), Some(i)) => (c.repo.clone(), i.name.as_str(), i.version.as_str()),
         (Some(c), None) => (c.repo.clone(), c.id.name.as_str(), c.id.version.as_str()),
         (None, Some(i)) => (

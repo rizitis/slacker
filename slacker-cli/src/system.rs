@@ -97,6 +97,22 @@ pub(crate) fn record_lacks_file_list(record: &Path) -> bool {
     !lines.any(|l| l.map(|l| !l.is_empty()).unwrap_or(false))
 }
 
+/// The `PACKAGE LOCATION:` of a pkgtools record: the path of the package file
+/// as installpkg was given it. None when the record has none or cannot be read.
+pub(crate) fn record_location(record: &Path) -> Option<String> {
+    use std::io::BufRead;
+    for l in std::io::BufReader::new(std::fs::File::open(record).ok()?).lines() {
+        let l = l.ok()?;
+        if let Some(path) = l.strip_prefix("PACKAGE LOCATION:") {
+            return Some(path.trim().to_string());
+        }
+        if l == "PACKAGE DESCRIPTION:" || l == "FILE LIST:" {
+            break;
+        }
+    }
+    None
+}
+
 /// Names of installed records with no file list (see `record_lacks_file_list`),
 /// sorted. `-upgraded-` records are left out, and so is every record of a
 /// package that has one: that is an unfinished upgrade, which fix-upgrade
@@ -458,6 +474,24 @@ pub fn cached_pkg_path(cache_root: &Path, repo: &str, filename: &str) -> PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_says_which_file_it_was_installed_from() {
+        let dir = std::env::temp_dir().join(format!("slacker_loc_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec = |body: &str| {
+            let p = dir.join("foo-1-x86_64-1");
+            std::fs::write(&p, body).unwrap();
+            record_location(&p)
+        };
+        let path = "/var/cache/slacker/packages/testing/foo-1-x86_64-1.txz";
+        let full = format!("PACKAGE NAME:     foo-1-x86_64-1\nPACKAGE LOCATION: {path}\nPACKAGE DESCRIPTION:\n");
+        assert_eq!(rec(&full).as_deref(), Some(path));
+        // Text of the description or a file name is never taken for it.
+        assert_eq!(rec("PACKAGE NAME: foo\nPACKAGE DESCRIPTION:\nPACKAGE LOCATION: /x\n"), None);
+        assert_eq!(record_location(&dir.join("missing")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn terse_goes_first_only_when_asked() {

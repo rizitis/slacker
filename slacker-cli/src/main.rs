@@ -1524,8 +1524,21 @@ fn report_pinned_in_plan(cfg: &Config, plan: &[PlanItem]) {
     let mut lines = Vec::new();
     for it in plan {
         if let Some(repo) = cfg.pinned_repo(&it.pkg.id.name) {
-            if seen.insert(it.pkg.id.name.clone()) {
+            if !seen.insert(it.pkg.id.name.clone()) {
+                continue;
+            }
+            if repo == it.pkg.repo {
                 lines.push(format!("{} -> {}", it.pkg.id.name, repo));
+            } else {
+                // An explicit `repo:name`, or a dependency taken from its
+                // parent's repo: do not claim the pin was followed.
+                println!(
+                    "{}",
+                    ui::purple(&format!(
+                        "  {} is pinned to '{}', but this plan takes it from '{}'",
+                        it.pkg.id.name, repo, it.pkg.repo
+                    ))
+                );
             }
         }
     }
@@ -3141,20 +3154,61 @@ fn priority_display(prio: i32) -> String {
 // `remove` / `clean-system` / `remove-template` — operations on installed
 // packages, where there is no candidate to fall through to.
 
+/// The configured repo named by a package file's path, when slacker downloaded
+/// it: `CACHE_DIR/packages/<repo>/<file>` (`system::cached_pkg_path`), or the
+/// same under the default CACHE_DIR, for records made before it was changed.
+fn repo_of_package_path<'a>(cfg: &'a Config, path: &str) -> Option<&'a str> {
+    let dir = Path::new(path).parent()?;
+    let packages = dir.parent()?;
+    if packages != cfg.cache_dir.join("packages") && packages != Path::new("/var/cache/slacker/packages") {
+        return None;
+    }
+    cfg.repo_by_name(dir.file_name()?.to_str()?).map(|r| r.name.as_str())
+}
+
+/// The repo the package of a pkgtools record came from. The record itself says
+/// so when slacker installed it (`PACKAGE LOCATION:`, written by installpkg).
+/// For any other package (the installer, slackpkg, by hand) the lists decide
+/// (`PkgDb::source_of_installed`); without them a tagless build is the official
+/// repo's. slacker keeps no record of its own.
+fn record_source<'a>(
+    cfg: &'a Config,
+    db: Option<&'a PkgDb>,
+    record: &Path,
+    pkg: &pkg::PkgId,
+) -> Option<&'a str> {
+    let official = cfg.official_repo_name();
+    system::record_location(record)
+        .and_then(|l| repo_of_package_path(cfg, &l))
+        .or_else(|| match db {
+            Some(d) => d.source_of_installed(official, pkg),
+            None => official.filter(|_| pkg.build_tag().is_empty()),
+        })
+}
+
+/// `record_source` for an installed package.
+fn installed_from<'a>(cfg: &'a Config, db: Option<&'a PkgDb>, inst: &pkg::PkgId) -> Option<&'a str> {
+    record_source(cfg, db, &cfg.pkg_db_dir.join(inst.tag()), inst)
+}
+
 /// Is an installed package blacklisted (frozen)? Matched against its full id,
 /// its official series (`series_of_installed`; none for a non-official build)
-/// and its source repo — the official repo for an empty build tag, otherwise
-/// the repo it came from (`repo_for_installed`). `db` may be None when a
-/// command hasn't loaded it; then only plain regex rules can match.
+/// and its source repo (`installed_from`). A `@repo` rule that held it before
+/// the record was read (31 Dec 2026) still does: the official repo for an empty
+/// build tag, otherwise `repo_for_installed`. `db` may be None when a command
+/// hasn't loaded it; then only plain regex rules can match.
 fn bl_installed(cfg: &Config, db: Option<&PkgDb>, i: &pkg::PkgId) -> bool {
     let series = db.and_then(|d| d.series_of_installed(i));
-    let tag = i.build_tag();
-    let repo = if tag.is_empty() {
+    let by_tag = if i.build_tag().is_empty() {
         cfg.official_repo_name()
     } else {
         db.and_then(|d| d.repo_for_installed(i))
     };
-    cfg.blacklist_hit(&i.tag(), series, repo)
+    if cfg.blacklist_hit(&i.tag(), series, by_tag) {
+        return true;
+    }
+    let from = installed_from(cfg, db, i);
+    from != by_tag && cfg.blacklist_hit(&i.tag(), series, from)
 }
 
 // ---- commands ------------------------------------------------------------

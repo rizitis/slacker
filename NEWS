@@ -1,9 +1,20 @@
 - Update: slacker-cli
+    - Fix: a pin (`pin repo:NAME`) is now followed by every command.
+      `upgrade @ repo`, `reinstall @ repo`, `install @ repo` and `install-new`
+      ignored it, and `upgrade NAME` refused the pinned repo when its priority
+      was lower. `upgrade @testing` now also updates packages installed from there.
+    - Fix: packages from testing/, extra/ and patches/ were shown and counted
+      as the official repo's (history, slacker-gui, list-repos, status,
+      `remove @ repo`, `@ repo` freeze rules). slacker now reads the repo from
+      the pkgtools record (PACKAGE LOCATION). Note: `remove @ testing` and
+      `remove @ extras` now include packages without a build tag.
+      Thanks to gcosbug.
     - New: `NAME=` (or `repo:NAME=`) means exactly that package in install,
       upgrade, reinstall, remove and download. A plain NAME still matches every
       name that contains it, and --yes takes all of them, so use `NAME=` in scripts.
     - Fix: `remove repo:NAME` ignored the repo. Now it removes only packages
       that came from that repo; an unknown repo is an error.
+      Thanks to gcosbug.
 ---
 
 ### GENERAL RELASES NOTE

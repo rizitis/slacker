@@ -7,7 +7,7 @@ use crate::pkgdb::{name_matches, split_exact, PkgDb};
 use crate::{
     at_prefix_hint, bl_installed, closest, collect, confirm, confirm_conflicts, detect_conflicts,
     execute_plan, expand_with_deps, guard_shell_expansion, hilite_keys,
-    hint_freeze_pin, in_graphical_session, installed_source_label, is_foundational,
+    hint_freeze_pin, in_graphical_session, installed_from, installed_source_label, is_foundational,
     note_optional_suggests, parallel_fetch, parse_selection, print_plan, print_table,
     priority_display, reject_mixed_selectors, report_batch_failures, report_conflicts,
     report_pinned_in_plan, show_plan, summarize_outcomes, validate_exact, validate_selector, DlItem, InstallAction,
@@ -82,6 +82,40 @@ fn note_pin_excluded(pins: &[(String, String)]) {
             ui::dim("    re-pin elsewhere, or `unpin <name>` to use its normal source")
         );
     }
+}
+
+/// Say which packages an `@repo` selection left alone because they are pinned to
+/// another repo: (name, pinned repo, the repo selected).
+fn note_pinned_away(list: &[(String, String, String)]) {
+    for (name, pin, repo) in list {
+        println!(
+            "{}",
+            ui::purple(&format!("  {name} is pinned to '{pin}': not taken from '{repo}' (skipped)"))
+        );
+    }
+}
+
+/// Of `@a @b` selected together a pin to one of them picks that one, not the
+/// higher priority.
+fn pin_among<'a>(db: &'a PkgDb, patterns: &[String], p: &'a repo::AvailPkg) -> &'a repo::AvailPkg {
+    match db.pinned_to(&p.id.name) {
+        Some(pin) if pin != p.repo && pinned_elsewhere(db, patterns, p).is_some()
+            && patterns.iter().any(|x| x.strip_prefix('@') == Some(pin)) =>
+        {
+            db.resolve(&format!("{pin}:{}", p.id.name)).unwrap_or(p)
+        }
+        _ => p,
+    }
+}
+
+/// Is `p`, matched by an `@repo` selection, pinned to another repo? An explicit
+/// `repo:name` among the patterns is the user's own override of the pin.
+fn pinned_elsewhere(db: &PkgDb, patterns: &[String], p: &repo::AvailPkg) -> Option<String> {
+    let pin = db.pinned_to(&p.id.name).filter(|r| *r != p.repo)?;
+    let explicit = patterns.iter().filter(|x| !x.starts_with('@') && x.contains(':')).any(|x| {
+        db.match_pattern(x).iter().any(|m| m.id.name == p.id.name && m.repo == p.repo)
+    });
+    (!explicit).then(|| pin.to_string())
 }
 
 /// The major-version token of a Slackware version: its first dot/underscore
@@ -493,11 +527,13 @@ fn report_installed_misses(db: &PkgDb, installed: &[pkg::PkgId], misses: &[Strin
 ///    everything else — bare name, substring, series, `@repo`, `@tag` — is
 ///    held to the same source-priority rule `upgrade-all` uses.
 fn collect_installed_targets<'a>(
+    cfg: &Config,
     db: &'a PkgDb,
     installed: &[pkg::PkgId],
-    tag_prios: &[crate::config::TagPriority],
     patterns: &[String],
 ) -> Result<(Vec<&'a repo::AvailPkg>, Vec<String>, Vec<String>), String> {
+    let tag_prios = &cfg.tag_priorities[..];
+    let mut pinned_away: Vec<(String, String, String)> = Vec::new();
     for pat in patterns {
         validate_selector(db, pat)?;
     }
@@ -517,7 +553,10 @@ fn collect_installed_targets<'a>(
                 std::iter::once(rest.to_string()).collect()
             };
             for inst in installed {
-                if !tags.contains(inst.build_tag()) || !seen.insert(inst.name.clone()) {
+                // Installed from this very repo, as its pkgtools record or the
+                // lists say (`installed_from`).
+                let from_here = is_repo && installed_from(cfg, Some(db), inst) == Some(rest);
+                if !(from_here || tags.contains(inst.build_tag())) || !seen.insert(inst.name.clone()) {
                     continue;
                 }
                 // @repo: candidate from that same repo (no migration). @tag: the
@@ -528,7 +567,20 @@ fn collect_installed_targets<'a>(
                     db.resolve(&inst.name)
                 };
                 if let Some(c) = cand {
-                    if db.upgrade_respects_priority(inst, c, tag_prios) {
+                    let pin = db.pinned_to(&inst.name);
+                    // A pin decides the source, in either direction, as in
+                    // upgrade-all: never from another repo, always from its own.
+                    if let Some(p) = pin.filter(|p| *p != c.repo) {
+                        if c.id.is_other_revision_of(inst) {
+                            pinned_away.push((inst.name.clone(), p.to_string(), c.repo.clone()));
+                        }
+                        continue;
+                    }
+                    // A package that came from this repo does not change source
+                    // here, so priority does not hold it, unless the user gave
+                    // its build tag a priority of its own.
+                    let own = from_here && !tag_prios.iter().any(|t| t.tag == inst.build_tag());
+                    if pin.is_some() || own || db.upgrade_respects_priority(inst, c, tag_prios) {
                         out.push(c);
                     } else {
                         protected.push(kept_detail(db, inst, c, tag_prios));
@@ -548,6 +600,9 @@ fn collect_installed_targets<'a>(
                 if !seen.insert(p.id.name.clone()) {
                     continue;
                 }
+                // Nor does a persistent pin on the name (`match_pattern` took
+                // its candidate from the pinned repo).
+                let pinned = pinned || db.pinned_to(&p.id.name) == Some(p.repo.as_str());
                 if !pinned && !db.upgrade_respects_priority(inst, p, tag_prios) {
                     protected.push(kept_detail(db, inst, p, tag_prios));
                     continue;
@@ -562,6 +617,7 @@ fn collect_installed_targets<'a>(
         }
     }
     guard_shell_expansion(&misses)?;
+    note_pinned_away(&pinned_away);
     Ok((out, protected, misses))
 }
 
@@ -616,8 +672,10 @@ pub(crate) fn cmd_install(cli: &Cli, cfg: &Config, patterns: &[String]) -> Resul
     // install = only packages that are not already installed and not blacklisted
     let mut frozen = Vec::new();
     let mut already = Vec::new();
+    let mut pinned_away = Vec::new();
     let todo: Vec<_> = matched
         .into_iter()
+        .map(|p| pin_among(&db, patterns, p))
         .filter(|p| {
             if p.frozen {
                 frozen.push(p.id.name.clone());
@@ -627,9 +685,14 @@ pub(crate) fn cmd_install(cli: &Cli, cfg: &Config, patterns: &[String]) -> Resul
                 already.push(p.id.name.clone());
                 return false;
             }
+            if let Some(pin) = pinned_elsewhere(&db, patterns, p) {
+                pinned_away.push((p.id.name.clone(), pin, p.repo.clone()));
+                return false;
+            }
             true
         })
         .collect();
+    note_pinned_away(&pinned_away);
 
     if todo.is_empty() {
         // Still show why nothing will happen (frozen / already installed).
@@ -695,7 +758,7 @@ pub(crate) fn cmd_upgrade(cli: &Cli, cfg: &Config, patterns: &[String]) -> Resul
     let db = PkgDb::load(cfg)?;
     let installed = system::installed_packages(&cfg.pkg_db_dir)?;
     let (cands, protected, misses) =
-        collect_installed_targets(&db, &installed, &cfg.tag_priorities, patterns)?;
+        collect_installed_targets(cfg, &db, &installed, patterns)?;
     report_installed_misses(&db, &installed, &misses);
     // A miss means the argument named nothing installed; do not upgrade a
     // subset of what was asked for.
@@ -776,7 +839,7 @@ pub(crate) fn cmd_reinstall(cli: &Cli, cfg: &Config, patterns: &[String]) -> Res
     let db = PkgDb::load(cfg)?;
     let installed = system::installed_packages(&cfg.pkg_db_dir)?;
     let (cands, protected, misses) =
-        collect_installed_targets(&db, &installed, &cfg.tag_priorities, patterns)?;
+        collect_installed_targets(cfg, &db, &installed, patterns)?;
     report_installed_misses(&db, &installed, &misses);
     // A miss means the argument named nothing installed; do not reinstall a
     // subset of what was asked for.
@@ -842,16 +905,6 @@ fn series_selector(pat: &str) -> Option<&str> {
     (!set.is_empty() && !set.contains(['/', ':', '@'])).then_some(set)
 }
 
-/// The repo an installed package came from, as list-repos counts it: a tagless
-/// build is the official repo's, any other goes by `repo_for_installed`.
-fn source_repo<'a>(official: Option<&'a str>, db: &'a PkgDb, inst: &pkg::PkgId) -> Option<&'a str> {
-    if inst.build_tag().is_empty() {
-        official
-    } else {
-        db.repo_for_installed(inst)
-    }
-}
-
 pub(crate) fn cmd_remove(cli: &Cli, cfg: &Config, patterns: &[String]) -> Result<Outcome, String> {
     for pat in patterns {
         validate_exact(pat)?;
@@ -905,7 +958,7 @@ pub(crate) fn cmd_remove(cli: &Cli, cfg: &Config, patterns: &[String]) -> Result
                 if !is_repo {
                     return inst.build_tag() == rest;
                 }
-                source_repo(cfg.official_repo_name(), db, inst) == Some(rest)
+                installed_from(cfg, Some(db), inst) == Some(rest)
             };
             for inst in &installed {
                 if from_here(inst) && seen.insert(inst.name.clone()) {
@@ -961,7 +1014,7 @@ pub(crate) fn cmd_remove(cli: &Cli, cfg: &Config, patterns: &[String]) -> Result
         for inst in &installed {
             if name_matches(&inst.name, term, exact) {
                 if let (Some(r), Some(db)) = (repo, db.as_ref()) {
-                    let src = source_repo(cfg.official_repo_name(), db, inst);
+                    let src = installed_from(cfg, Some(db), inst);
                     if src != Some(r) {
                         elsewhere.push(match src {
                             Some(s) => format!("{} is from {s}", inst.name),
@@ -1308,16 +1361,26 @@ pub(crate) fn cmd_install_new(cli: &Cli, cfg: &Config, repos: &[String]) -> Resu
     let at: Vec<String> = selected.iter().map(|r| format!("@{}", r.name)).collect();
     let (matched, _misses) = collect(&db, &at)?;
     let mut frozen = Vec::new();
+    let mut pinned_away = Vec::new();
     let todo: Vec<_> = matched
         .into_iter()
+        .map(|p| pin_among(&db, &at, p))
         .filter(|p| {
             if p.frozen {
                 frozen.push(p.id.name.clone());
                 return false;
             }
-            !system::is_installed(&installed, &p.id.name)
+            if system::is_installed(&installed, &p.id.name) {
+                return false;
+            }
+            if let Some(pin) = pinned_elsewhere(&db, &at, p) {
+                pinned_away.push((p.id.name.clone(), pin, p.repo.clone()));
+                return false;
+            }
+            true
         })
         .collect();
+    note_pinned_away(&pinned_away);
     if todo.is_empty() {
         println!("No new packages to install.");
         note_frozen_count(&frozen);
@@ -1681,6 +1744,49 @@ fn report_configs(cli: &Cli, cfg: &Config, before: &PendingConfigs) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pin and the repo a package came from decide what `upgrade`/`reinstall`
+    /// take, on real files: config, package lists and pkgtools records.
+    #[test]
+    fn pins_and_the_source_repo_decide_what_an_upgrade_takes() {
+        let d = std::env::temp_dir().join(format!("slacker_pins_{}", std::process::id()));
+        let w = |p: &str, t: &str| {
+            let p = d.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        let list = |ids: &[&str]| {
+            ids.iter().map(|i| format!("PACKAGE NAME:  {i}.txz\nPACKAGE LOCATION:  ./x\n\n")).collect::<String>()
+        };
+        w("adm/packages/hplip-1-x86_64-5", &format!(
+            "PACKAGE NAME:     hplip-1-x86_64-5\nPACKAGE LOCATION: {}/cache/packages/testing/hplip-1-x86_64-5.txz\n",
+            d.display()
+        ));
+        w("cache/repos/slackware/PACKAGES.TXT", &list(&["hplip-1-x86_64-4"]));
+        w("cache/repos/testing/PACKAGES.TXT", &list(&["hplip-1-x86_64-6"]));
+        w("etc/slacker.conf", &format!(
+            "ARCH=x86_64\nCACHE_DIR={0}/cache\nSTATE_DIR={0}/state\nADM_DIR={0}/adm\nVERIFY=md5\n", d.display()
+        ));
+        w("etc/mirrors", "file:///nowhere/\n");
+        w("etc/repos", "100 slackware mirror official\n85 testing mirror/testing subtree\n");
+        let taken = |pin: &str, pattern: &str| -> Vec<String> {
+            w("etc/blacklist", pin);
+            let cfg = Config::load_dir(&d.join("etc")).unwrap();
+            let db = PkgDb::load(&cfg).unwrap();
+            let inst = system::installed_packages(&cfg.pkg_db_dir).unwrap();
+            let (out, _, _) = collect_installed_targets(&cfg, &db, &inst, &[pattern.to_string()]).unwrap();
+            out.iter().map(|p| format!("{}:{}", p.repo, p.id.build)).collect()
+        };
+        let pin = "@testing 100% hplip\n";
+        assert!(taken(pin, "@slackware").is_empty()); // was: slackware:4
+        assert_eq!(taken(pin, "@testing"), ["testing:6"]); // was: held by priority
+        assert_eq!(taken(pin, "hplip"), ["testing:6"]); // was: held by priority
+        assert_eq!(taken(pin, "slackware:hplip="), ["slackware:4"]); // the user's override
+        // Without a pin priority decides, but its own repo may update it.
+        assert_eq!(taken("", "hplip"), ["slackware:4"]);
+        assert_eq!(taken("", "@testing"), ["testing:6"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn remove_takes_a_series_only_with_the_trailing_slash() {

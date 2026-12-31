@@ -228,6 +228,23 @@ impl PkgDb {
         self.repo_for_tag(tag)
     }
 
+    /// The repo an installed build came from, judged by the package lists alone
+    /// (`installed_from` asks the pkgtools record first). A tagless build is
+    /// the official repo's when that repo lists this exact build or nobody
+    /// does; when only another repo lists it (testing/, extra/, patches/), it is
+    /// that repo's. Tagged builds: `repo_for_installed`.
+    pub fn source_of_installed<'a>(&'a self, official: Option<&'a str>, inst: &PkgId) -> Option<&'a str> {
+        if !inst.build_tag().is_empty() {
+            return self.repo_for_installed(inst);
+        }
+        let exact: Vec<&str> =
+            self.all.iter().filter(|p| p.id == *inst).map(|p| p.repo.as_str()).collect();
+        if exact.is_empty() || official.is_some_and(|o| exact.contains(&o)) {
+            return official;
+        }
+        self.best_repo(exact, self.pins.get(&inst.name).map(String::as_str))
+    }
+
     /// Pick one of several matching repos: the pin's repo if it is among them,
     /// else the highest priority (name order breaks a tie, so the answer does
     /// not depend on load order).
@@ -238,6 +255,11 @@ impl PkgDb {
         repos.into_iter().max_by(|a, b| {
             self.repo_priority(a).cmp(&self.repo_priority(b)).then_with(|| b.cmp(a))
         })
+    }
+
+    /// The repo a name is pinned to (`@repo 100% name`), if any.
+    pub fn pinned_to(&self, name: &str) -> Option<&str> {
+        self.pins.get(name).map(String::as_str)
     }
 
     /// Resolve a single name (or `repo:name`) to the winning candidate.
@@ -1055,6 +1077,27 @@ mod upgrade_tests {
         d.pins.insert("vlc".into(), "nosuch".into());
         assert!(d.resolve("vlc").is_none());
         assert!(d.upgrades_for(&installed, &[]).0.is_empty());
+    }
+
+    #[test]
+    fn a_tagless_build_only_a_subtree_lists_came_from_there() {
+        let d = db(
+            vec![
+                avail("hplip-1-x86_64-4", "slackware"),
+                avail("hplip-1-x86_64-5", "testing"),
+                avail("both-1-x86_64-1", "slackware"),
+                avail("both-1-x86_64-1", "testing"),
+                avail("vlc-3-x86_64-1alien", "alienbob"),
+            ],
+            &[("slackware", 100), ("testing", 105), ("alienbob", 10)],
+            Some(100),
+        );
+        let from = |id: &str| d.source_of_installed(Some("slackware"), &PkgId::parse(id).unwrap());
+        assert_eq!(from("hplip-1-x86_64-5"), Some("testing"));
+        assert_eq!(from("hplip-1-x86_64-4"), Some("slackware"));
+        assert_eq!(from("both-1-x86_64-1"), Some("slackware")); // in both: official
+        assert_eq!(from("hplip-1-x86_64-3"), Some("slackware")); // listed nowhere
+        assert_eq!(from("vlc-3-x86_64-1alien"), Some("alienbob"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-.TH SLACKER 8 "December 2026" "slacker 0.14.7" "Slackware Package Management"
+.TH SLACKER 8 "December 2026" "slacker 0.15.0" "Slackware Package Management"
 .SH NAME
 slacker \- a real Slackware package manager written in Rust
 .SH SYNOPSIS
@@ -309,7 +309,8 @@ Print a chronological log of package changes \(em installed, upgraded,
 reinstalled and removed, newest first \(em each with its local date and the
 source repository or build tag
 .B slacker
-attributes it to. The log is reconstructed from the pkgtools administrative
+attributes it to (for a package slacker installed, the repo it was downloaded
+from). The log is reconstructed from the pkgtools administrative
 directories under
 .B ADM_DIR
 .RI ( packages/ " and " removed_packages/ ),
@@ -1333,14 +1334,21 @@ to install a whole desktop repo. For
 .B upgrade
 and
 .B reinstall
-it means every installed package whose build tag that repo ships and that the
-repo still offers \(em the packages actually built from it \(em so a
-same\-named package installed from another source is left untouched. For
+it means every installed package that came from that repo or carries a build
+tag it ships, and that the repo still offers, so a same\-named package from
+another source is left untouched. Priority does not hold a package that came
+from the repo itself. In
+.BR install ", " upgrade " and " reinstall ,
+a package pinned to another repo is skipped. For
 .B remove
 it means exactly the packages
 .B list-repos
-counts for that repo: a tagless package belongs to the official repo, a tagged
-one to the repo shipping that build (or the same name with the same build tag).
+counts for that repo. A package installed by slacker belongs to the repo it was
+downloaded from, as its pkgtools record says
+.RI ( "PACKAGE LOCATION" ).
+Any other package belongs to the repo listing that exact build (for a tagless
+one the official repo first, also when no repo lists it), or the same name with
+the same build tag.
 A build tag shared by two repos, such as the
 .I alien
 tag of the slackpkg+ that Slackware ships in
